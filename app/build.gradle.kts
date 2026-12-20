@@ -22,7 +22,7 @@ android {
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "com.xnotes"
+        applicationId = "com.xnotes.plus"
         minSdk = 26
         targetSdk = 36
         versionCode = 74
@@ -50,6 +50,19 @@ android {
             // APK at ~12MB instead of ~30MB, at the cost of extract-on-install.
             useLegacyPackaging = true
         }
+        resources {
+            excludes += listOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/INDEX.LIST",
+                "META-INF/ECLIPSE_.SF",
+                "META-INF/ECLIPSE_.RSA",
+                "META-INF/ECLIPSE_.DSA",
+                "plugin.properties",
+                "about.html",
+            )
+        }
     }
 
     // F-Droid rejects the AGP dependency-metadata block in the APK signing block.
@@ -71,8 +84,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            versionNameSuffix = "-plus"
         }
         release {
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
@@ -136,6 +148,8 @@ dependencies {
     implementation(libs.latex.parser)
     implementation(libs.latex.renderer)
     implementation(libs.bundles.commonmark)
+    implementation(libs.jgit)
+    implementation(libs.slf4j.nop)
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)

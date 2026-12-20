@@ -754,4 +754,33 @@ class SettingsTest {
         // Unset, it stays the factory's and is not written.
         assertEquals(null, Settings.fromJson(Settings().toJson()).textBox)
     }
+
+    @Test fun visionAndGitPrefsDefaultEmptyAndRoundTrip() {
+        val empty = Settings.fromJson(JSONObject()).prefs
+        assertEquals("", empty.visionApiUrl)
+        assertEquals("", empty.visionApiKey)
+        assertEquals("", empty.visionModelId)
+        assertEquals("", empty.gitUsername)
+        assertEquals("", empty.gitToken)
+        assertEquals(Preferences.DEFAULT_GIT_AUTHOR_NAME, empty.gitAuthorName)
+        assertEquals(Preferences.DEFAULT_GIT_AUTHOR_EMAIL, empty.gitAuthorEmail)
+
+        val filled = Preferences(
+            visionApiUrl = "https://api.example.com/v1",
+            visionApiKey = "test-key",
+            visionModelId = "model-a",
+            gitUsername = "alice",
+            gitToken = "tok-123",
+            gitAuthorName = "Alice",
+            gitAuthorEmail = "alice@example.com",
+        )
+        val back = Settings.fromJson(Settings(prefs = filled).toJson()).prefs
+        assertEquals(filled.visionApiUrl, back.visionApiUrl)
+        assertEquals(filled.visionApiKey, back.visionApiKey)
+        assertEquals(filled.visionModelId, back.visionModelId)
+        assertEquals(filled.gitUsername, back.gitUsername)
+        assertEquals(filled.gitToken, back.gitToken)
+        assertEquals(filled.gitAuthorName, back.gitAuthorName)
+        assertEquals(filled.gitAuthorEmail, back.gitAuthorEmail)
+    }
 }

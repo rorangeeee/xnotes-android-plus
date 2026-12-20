@@ -90,7 +90,7 @@ internal fun Modifier.glass(
         }
     }
     val tint = if (dark) DARK_TINT else Color.White
-    val hairline = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val hairline = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
     return this
         .then(if (lifted) Modifier.drawBehind { drawGlassShadow(shape, shadow) } else Modifier)
         .onGloballyPositioned {
@@ -127,7 +127,7 @@ internal fun Modifier.glass(
 
 /** A hairline round the glass, or along only the sides with a rim, so a band's screen edges stay bare. */
 private fun DrawScope.drawEdges(path: Path, sides: GlassSides, color: Color) {
-    val w = 1.dp.toPx()
+    val w = 0.75.dp.toPx()
     if (sides == GlassSides.ALL) {
         drawPath(path, color, style = Stroke(w))
         return
@@ -155,10 +155,10 @@ private fun DrawScope.drawGlassShadow(shape: Shape, paint: android.graphics.Pain
 
 /** The rim light where the shader cannot draw it: bright along the top, a weaker kick along the bottom. */
 private fun DrawScope.drawRim(path: Path, dark: Boolean, strength: Float) {
-    val hi = Color.White.copy(alpha = (if (dark) 0.45f else 0.95f) * strength)
-    val lo = Color.White.copy(alpha = (if (dark) 0.18f else 0.6f) * strength)
+    val hi = Color.White.copy(alpha = (if (dark) 0.28f else 0.62f) * strength)
+    val lo = Color.White.copy(alpha = (if (dark) 0.11f else 0.36f) * strength)
     val brush = Brush.verticalGradient(0f to hi, 0.45f to Color.Transparent, 0.55f to Color.Transparent, 1f to lo)
-    clipPath(path) { drawPath(path, brush, style = Stroke(3.dp.toPx())) }
+    clipPath(path) { drawPath(path, brush, style = Stroke(1.5.dp.toPx())) }
 }
 
 /**
@@ -170,14 +170,14 @@ internal fun DrawScope.drawGlassBead(topLeft: Offset, size: Size, fill: Color, d
     drawRoundRect(fill.copy(alpha = fill.alpha * (if (dark) 0.85f else 0.92f)), topLeft, size, r)
     val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(topLeft.x, topLeft.y, topLeft.x + size.width, topLeft.y + size.height, r)) }
     val rim = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (dark) 0.55f else 0.75f),
+        0f to Color.White.copy(alpha = if (dark) 0.34f else 0.50f),
         0.4f to Color.Transparent,
         0.7f to Color.Transparent,
-        1f to Color.White.copy(alpha = if (dark) 0.22f else 0.35f),
+        1f to Color.White.copy(alpha = if (dark) 0.14f else 0.22f),
         startY = topLeft.y,
         endY = topLeft.y + size.height,
     )
-    clipPath(path) { drawPath(path, rim, style = Stroke(2.5.dp.toPx())) }
+    clipPath(path) { drawPath(path, rim, style = Stroke(1.4.dp.toPx())) }
 }
 
 /** Where a glass surface is and the effect it last built, kept across draws. */
@@ -200,14 +200,14 @@ private class GlassPlace {
         val blur = android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
         val effect = if (glassShaded && Build.VERSION.SDK_INT >= 33) {
             // A sheet's rim is wider, so it still reads as a curved edge on a shape ten times a bar's size.
-            val bezel = min((if (sheet) 24f else 16f) * d.density, min(size.width, size.height) / 2f - 1f).coerceAtLeast(1f)
+            val bezel = min((if (sheet) 13f else 9f) * d.density, min(size.width, size.height) / 2f - 1f).coerceAtLeast(1f)
             val tint = if (dark) floatArrayOf(DARK_TINT.red, DARK_TINT.green, DARK_TINT.blue) else floatArrayOf(1f, 1f, 1f)
             val u = GlassUniforms(
                 left = if (sides.left) 0f else -FAR,
                 top = if (sides.top) 0f else -FAR,
                 right = if (sides.right) size.width else size.width + FAR,
                 bottom = if (sides.bottom) size.height else size.height + FAR,
-                radius = radius, bezel = bezel, thickness = bezel * 0.875f,
+                radius = radius, bezel = bezel, thickness = bezel * 0.72f,
                 bend = t.bend, saturation = t.saturation, tint = tint,
                 tintMatching = if (sheet) t.sheetTintMatching else t.tintMatching,
                 tintContrasting = if (sheet) t.sheetTintContrasting else t.tintContrasting,

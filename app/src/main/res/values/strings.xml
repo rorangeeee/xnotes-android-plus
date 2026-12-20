@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">xnotes</string>
+    <string name="app_name" translatable="false">xnotes+</string>
 
     <!-- Tools and toolbar items -->
     <string name="tool_pen">Pen</string>
@@ -1285,4 +1285,73 @@
     <string name="toolbar_size_compact">Compact</string>
     <string name="toolbar_size_regular">Regular</string>
     <string name="toolbar_size_comfortable">Comfortable</string>
+
+    <!-- Vision recognition, Git sync & Review -->
+    <string name="review">Review</string>
+    <string name="review_empty_title">No notebooks enabled for recognition</string>
+    <string name="review_empty_body">Open any notebook, tap the gear icon, and enable Vision &amp; Git Sync to generate a Markdown review copy here.</string>
+    <string name="review_no_markdown">No recognized Markdown yet. Edit or trigger recognition to generate it.</string>
+    <string name="review_page_badge">Page %1$d</string>
+    <string name="review_pages_summary">%1$d pages</string>
+    <string name="review_pending_summary">%1$d pending</string>
+    <string name="review_configure_api">Configure Vision API</string>
+    <string name="review_refresh">Refresh</string>
+    <string name="review_open_settings">Sync settings</string>
+
+    <string name="pref_vision_git">Vision Recognition &amp; Git Sync</string>
+    <string name="pref_vision_git_help">Configure an OpenAI-compatible multimodal Vision API to incrementally convert changed notebook pages into Markdown, plus default HTTPS credentials for Git sync.</string>
+    <string name="pref_vision_api_url">API Base URL</string>
+    <string name="pref_vision_api_url_hint">https://api.example.com/v1</string>
+    <string name="pref_vision_api_key">API Key</string>
+    <string name="pref_vision_model_id">Model ID</string>
+    <string name="pref_vision_model_id_hint">e.g. gpt-4o</string>
+    <string name="pref_test_connection">Test connection</string>
+    <string name="pref_testing_connection">Testing…</string>
+    <string name="pref_test_ok">Connected · Model %1$s available</string>
+    <string name="pref_test_ok_unlisted">Connected · %1$d models found</string>
+    <string name="pref_test_case_mismatch">Model ID mismatch. Server returned \"%1$s\".</string>
+    <string name="pref_use_model_id">Use %1$s</string>
+    <string name="pref_test_failed">Connection failed: %1$s</string>
+    <string name="pref_git_defaults">Default Git Credentials</string>
+    <string name="pref_git_username">Git username</string>
+    <string name="pref_git_token">Access token / password</string>
+    <string name="pref_git_author_name">Commit author name</string>
+    <string name="pref_git_author_email">Commit author email</string>
+    <string name="show_secret">Show</string>
+    <string name="hide_secret">Hide</string>
+
+    <string name="sync_title">Vision &amp; Git Sync</string>
+    <string name="sync_subtitle_off">Off</string>
+    <string name="sync_subtitle_vision">Vision on</string>
+    <string name="sync_subtitle_vision_git">Vision · Git on</string>
+    <string name="sync_subtitle_conflict">Git conflict</string>
+    <string name="sync_enable_recognition">Enable Vision recognition</string>
+    <string name="sync_recognition_help">When pages change, only modified pages (plus their existing Markdown) are sent to the configured Vision API and merged into a single Markdown file.</string>
+    <string name="sync_api_not_configured">Global Vision API is not configured yet. Set URL, API key, and model ID in Preferences.</string>
+    <string name="sync_recognize_now">Recognize now</string>
+    <string name="sync_rerecognize_all">Re-recognize all</string>
+    <string name="sync_enable_git">Sync to Git repository</string>
+    <string name="sync_git_repo_url">Repository URL (HTTPS)</string>
+    <string name="sync_git_repo_url_hint">https://github.com/user/notes.git</string>
+    <string name="sync_git_target_dir">Target directory (~ is repo root)</string>
+    <string name="sync_git_branch">Branch (optional)</string>
+    <string name="sync_git_branch_hint">Auto-detect remote default</string>
+    <string name="sync_git_token_override">Token override (optional)</string>
+    <string name="sync_git_now">Sync to Git</string>
+    <string name="sync_force_sync">Force sync</string>
+    <string name="sync_conflict_title">Remote conflict detected</string>
+    <string name="sync_conflict_help">Remote has changes that cannot fast-forward. Resolve manually, or force sync to push your local Markdown and overwrite remote conflict.</string>
+    <string name="sync_status_idle">Idle</string>
+    <string name="sync_status_recognizing">Recognizing…</string>
+    <string name="sync_status_syncing">Syncing Git…</string>
+    <string name="sync_status_synced">Synced</string>
+    <string name="sync_status_pending">Pending</string>
+    <string name="sync_status_conflict">Conflict</string>
+    <string name="sync_status_error">Error</string>
+    <string name="sync_last_vision">Last recognition: %1$s</string>
+    <string name="sync_last_git">Last Git sync: %1$s</string>
+    <string name="sync_save">Save</string>
+    <string name="sync_close">Close</string>
+    <string name="sync_git_not_ready">Enter a Git repository URL first.</string>
+    <string name="sync_invalid_target_dir">Invalid target directory: %1$s</string>
 </resources>

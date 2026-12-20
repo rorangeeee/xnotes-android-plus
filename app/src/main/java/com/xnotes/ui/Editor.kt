@@ -512,6 +512,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private val sessionDir = java.io.File(appContext.filesDir, if (pane == Pane.PRIMARY) "session" else "session-b")
     private val session = com.xnotes.platform.SessionStore(sessionDir, codec, pdfDir, imageDir)
     private val canvasSession = com.xnotes.platform.CanvasSessionStore(sessionDir, canvasCodec, imageDir)
+    private val notePageTracker = com.xnotes.core.history.NotePageSyncTracker()
+    private val notePageExporter by lazy { com.xnotes.platform.NotePageExporter(appContext) }
+    private val noteSyncManagerImpl by lazy { com.xnotes.platform.NoteSyncManager(appContext, notePageExporter) { preferences } }
+    /** Shared per-notebook Vision recognition & Git sync coordinator (one per process on primary editor). */
+    val noteSyncManager: com.xnotes.platform.NoteSyncManager get() = app.noteSyncManagerImpl
+    private var notePageExportJob: kotlinx.coroutines.Job? = null
     private val viewStates = com.xnotes.platform.ViewStateStore(com.xnotes.platform.JsonStore.viewStates(appContext))
     private var lastSessionContentVersion = -1
     private var sessionLoaded = false
@@ -3251,6 +3257,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // The note + session writes are heavy for a big note; run them off the main thread so pressing
         // Home never freezes the UI. The process survives to finish them; the debounced autosave during
         // editing bounds any loss on an immediate hard kill.
+        if (noteOpen && holding && !canvasOpen) {
+            exportChangedNotePages(com.xnotes.core.history.NotePageTrigger.APP_PAUSE)
+        }
         flushThen(showOverlay = false) {}
         flushCanvasAutosave()
         saveSession()
@@ -7742,6 +7751,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     private fun replaceDocument(doc: Document) {
         yieldPane()
+        if (noteOpen && holding && !canvasOpen) {
+            exportChangedNotePages(com.xnotes.core.history.NotePageTrigger.EXIT_NOTE)
+            app.notePageTracker.forget(state.document)
+        }
         if (canvasOpen) { canvasOpen = false; canvasAutosaveUri = null }
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
@@ -10660,6 +10673,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     fun newNote() {
         yieldPane()
+        if (noteOpen && holding && !canvasOpen) {
+            exportChangedNotePages(com.xnotes.core.history.NotePageTrigger.EXIT_NOTE)
+            app.notePageTracker.forget(state.document)
+        }
         if (canvasOpen) { canvasOpen = false; canvasAutosaveUri = null }
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
@@ -10797,7 +10814,94 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     private fun nowShowing() {
         holding = true
+        recordNotePageBaseline()
         onShowing?.invoke(this)
+    }
+
+    private fun recordNotePageBaseline() {
+        if (!noteOpen || !holding || canvasOpen) return
+        republishFlowIfStale()
+        app.notePageTracker.ensureBaseline(state.document, publishedFlow?.frame)
+    }
+
+    /** Stable key identifying the currently open note under `NotePages/notes/<key>`. */
+    val currentNoteKey: String
+        get() = com.xnotes.core.history.NotePageSyncTracker.noteKey(state.document.title, state.document.path)
+
+    /** Trigger immediate Vision recognition (+ optional Git sync) for the open notebook. */
+    fun triggerNoteSyncNow(forceReRecognize: Boolean = false) {
+        if (canvasOpen || !noteOpen) return
+        val doc = state.document
+        val noteKey = currentNoteKey
+        val pagesDir = java.io.File(app.noteSyncManager.noteDirFor(noteKey), "pages")
+        if (forceReRecognize || doc.pages.indices.any { idx ->
+                !java.io.File(pagesDir, String.format(java.util.Locale.US, "p%03d.png", idx + 1)).exists()
+            }
+        ) {
+            app.notePageTracker.markAllDirty(doc)
+        }
+        exportChangedNotePages(com.xnotes.core.history.NotePageTrigger.APP_PAUSE, triggerVisionSync = false)
+        val prev = notePageExportJob
+        autosaveScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            prev?.join()
+            app.noteSyncManager.syncNotebook(noteKey, forceReRecognize = forceReRecognize)
+        }
+    }
+
+    /** Trigger Git sync (or Force Sync) for [noteKey] without re-calling Vision recognition. */
+    fun triggerGitSyncNow(noteKey: String = currentNoteKey, force: Boolean = false) {
+        app.noteSyncManager.enqueueGitSync(noteKey, force = force)
+    }
+
+    private fun exportChangedNotePages(
+        trigger: com.xnotes.core.history.NotePageTrigger,
+        triggerVisionSync: Boolean = true,
+    ) {
+        // Callers gate on noteOpen && holding; park() clears holding before invoking parkNote().
+        if (canvasOpen) return
+        republishFlowIfStale()
+        val doc = state.document
+        val pf = publishedFlow
+        val delta = app.notePageTracker.collectAndAdvance(doc, textMeasurer, pf?.frame) ?: return
+        val tasks = delta.changedPages.mapNotNull { snap ->
+            val page = doc.pages.getOrNull(snap.pageIndex) ?: return@mapNotNull null
+            val paper = state.paperColor(page)
+            val cover = exportFootprint(doc, page)
+            val strips = page.paperStrips(doc, paper)
+            val flowIdx = if (snap.hasFlow && pf != null) (pf.indexOf[page] ?: snap.pageIndex) else null
+            com.xnotes.platform.NotePageExporter.PageRenderTask(
+                snapshot = snap,
+                cover = cover,
+                paperColor = paper,
+                paperStrips = strips,
+                flowFrame = if (flowIdx != null) pf?.frame else null,
+                flowPageIndex = flowIdx,
+            )
+        }
+        if (tasks.isEmpty() && delta.removedPageNumbers.isEmpty()) return
+        val batch = com.xnotes.platform.NotePageExporter.Batch(
+            timestampMs = System.currentTimeMillis(),
+            trigger = trigger,
+            docTitle = doc.title,
+            docName = doc.displayName,
+            docUri = doc.path,
+            dpi = doc.dpi,
+            pdfFile = doc.pdfFile,
+            pdfFilter = pdfPageFilter(),
+            pageCount = delta.pageCount,
+            allPageHashes = delta.allPageHashes,
+            changedPages = tasks,
+            removedPageNumbers = delta.removedPageNumbers,
+        )
+        val noteKey = com.xnotes.core.history.NotePageSyncTracker.noteKey(batch.docTitle, batch.docUri)
+        val prev = notePageExportJob
+        notePageExportJob = autosaveScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            prev?.join()
+            app.notePageExporter.export(batch)
+            if (triggerVisionSync && app.noteSyncManager.isRecognitionEnabled(noteKey)) {
+                app.noteSyncManager.enqueueSync(noteKey)
+            }
+        }
     }
 
     /** With tabs, the document on screen is set aside for its tab before another takes the pane. */
@@ -10872,6 +10976,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         controller.resetGestureState()
         clearPageSelection()
         saveViewState()
+        exportChangedNotePages(com.xnotes.core.history.NotePageTrigger.EXIT_NOTE)
         flushAutosave()
         val doc = state.document
         val recorder = recorderFor(this)
@@ -10963,8 +11068,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * is out. Its pictures wait for the launch purge, as a closed note's always have.
      */
     fun dropParked(parked: Parked) {
+        if (parked is ParkedNote) {
+            app.notePageTracker.forget(parked.document)
+        }
         val pdf = (parked as? ParkedNote)?.document?.pdfFile ?: return
-        val writes = listOfNotNull(noteWriteJob, secondary?.noteWriteJob, sibling?.noteWriteJob)
+        val writes = listOfNotNull(
+            noteWriteJob, secondary?.noteWriteJob, sibling?.noteWriteJob,
+            notePageExportJob, secondary?.notePageExportJob, sibling?.notePageExportJob,
+        )
         autosaveScope.launch {
             writes.forEach { it.join() }
             pdf.delete()

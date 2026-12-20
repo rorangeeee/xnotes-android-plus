@@ -14,7 +14,14 @@ class SettingsBackupTest {
         browseRoot = "content://tree/mine",
         toolbarColorCount = 3,
         recentDocs = listOf(RecentDoc("content://a", "a", 1L)),
-        prefs = Preferences(fingerDraws = true, cacheMemoryMb = 512, codeThemePath = "/data/mine.toml"),
+        prefs = Preferences(
+            fingerDraws = true,
+            cacheMemoryMb = 512,
+            codeThemePath = "/data/mine.toml",
+            visionApiUrl = "https://api.example.com/v1",
+            visionApiKey = "secret-key",
+            gitToken = "secret-token",
+        ),
     )
 
     @Test fun anExportLeavesThisDeviceBehind() {
@@ -26,6 +33,9 @@ class SettingsBackupTest {
         assertTrue(prefs.getBoolean("finger_draws"))
         assertFalse(prefs.has("cache_memory_mb"))
         assertFalse(prefs.has("code_theme_path"))
+        assertFalse(prefs.has("vision_api_key"))
+        assertFalse(prefs.has("git_token"))
+        assertEquals("https://api.example.com/v1", prefs.getString("vision_api_url"))
     }
 
     @Test fun anImportTakesWhatItCarriesAndKeepsTheRest() {

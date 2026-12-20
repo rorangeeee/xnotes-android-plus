@@ -83,7 +83,7 @@ import kotlin.math.roundToInt
  * control their popups had.
  */
 
-private enum class NotePage(val depth: Int) { HOME(0), STYLES(1), MARGINS(1), VIEW(1), LIMITS(1), CUSTOMIZE(2), FILTERS(2) }
+private enum class NotePage(val depth: Int) { HOME(0), STYLES(1), MARGINS(1), VIEW(1), LIMITS(1), SYNC(1), CUSTOMIZE(2), FILTERS(2) }
 
 /** The gear and its panel; [onOpenChange] hears it open and shut, as the reading islands must to stay up meanwhile. */
 @Composable
@@ -140,6 +140,7 @@ private fun NotePanel(
             NotePage.VIEW -> ViewPage(editor, view, onBack = { page = NotePage.HOME }, onFilters = { page = NotePage.FILTERS })
             NotePage.FILTERS -> FiltersPage(editor, view) { page = NotePage.VIEW }
             NotePage.LIMITS -> LimitsPage(editor) { page = NotePage.HOME }
+            NotePage.SYNC -> SyncPage(editor) { page = NotePage.HOME }
         }
     }
 }
@@ -209,6 +210,29 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             CardDivider(60.dp)
         }
         NavRow(stringResource(R.string.title_view), viewSubtitle(editor), onClick = { go(NotePage.VIEW) }) { ViewPreview(vs.mode) }
+        if (!editor.canvasOpen) {
+            CardDivider(60.dp)
+            NavRow(stringResource(R.string.sync_title), syncSubtitle(editor), onClick = { go(NotePage.SYNC) }) {
+                Icon(
+                    XnotesIcons.bookOpen,
+                    contentDescription = null,
+                    tint = LocalPalette.current.accent.toComposeColor(),
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun syncSubtitle(editor: Editor): String {
+    @Suppress("UNUSED_VARIABLE") val ver = editor.noteSyncManager.syncVersion
+    val cfg = editor.noteSyncManager.configFor(editor.currentNoteKey)
+    return when {
+        cfg == null || !cfg.recognitionEnabled -> stringResource(R.string.sync_subtitle_off)
+        cfg.gitConflict -> stringResource(R.string.sync_subtitle_conflict)
+        cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank() -> stringResource(R.string.sync_subtitle_vision_git)
+        else -> stringResource(R.string.sync_subtitle_vision)
     }
 }
 
@@ -1090,4 +1114,30 @@ private fun LimitRow(label: String, enabled: Boolean, value: Int, onToggle: (Boo
         Spacer(Modifier.width(12.dp))
         Switch(checked = enabled, onCheckedChange = onToggle)
     }
+}
+
+@Composable
+private fun ColumnScope.SyncPage(editor: Editor, onBack: () -> Unit) {
+    val palette = LocalPalette.current
+    val syncManager = editor.noteSyncManager
+    val noteKey = editor.currentNoteKey
+    @Suppress("UNUSED_VARIABLE") val ver = syncManager.syncVersion
+    val cfg = syncManager.configFor(noteKey) ?: com.xnotes.platform.NoteSyncConfig(
+        noteKey = noteKey,
+        docTitle = editor.title,
+        docUri = editor.shownUri,
+    )
+    val prefs = editor.preferences
+    val apiReady = prefs.visionApiUrl.isNotBlank() && prefs.visionApiKey.isNotBlank() && prefs.visionModelId.isNotBlank()
+
+    PanelHeader(stringResource(R.string.sync_title), onBack = onBack)
+    NoteSyncSettingsEditor(
+        initial = cfg.copy(docTitle = editor.title, docUri = editor.shownUri),
+        apiReady = apiReady,
+        activeState = syncManager.activeStateOf(noteKey),
+        onSave = { updated -> syncManager.saveConfig(updated) },
+        onRecognizeNow = { editor.triggerNoteSyncNow(forceReRecognize = false) },
+        onReRecognizeAll = { editor.triggerNoteSyncNow(forceReRecognize = true) },
+        onGitSync = { force -> editor.triggerGitSyncNow(noteKey, force = force) },
+    )
 }

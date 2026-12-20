@@ -26,3 +26,7 @@
 # --- PDFium JNI ---------------------------------------------------------------------------------
 # pdf_jni.cpp reads CancelToken.isCancelled by name while a render runs.
 -keepclassmembers class com.xnotes.platform.CancelToken { boolean isCancelled; }
+
+# --- JGit / SLF4J -------------------------------------------------------------------------------
+-dontwarn org.eclipse.jgit.**
+-dontwarn org.slf4j.**

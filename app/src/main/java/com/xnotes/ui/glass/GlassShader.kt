@@ -48,9 +48,9 @@ half4 main(float2 xy) {
         float t2 = asin(sin(t1) / 1.5);
         shiftBy = inward * thickness * pow(u, 0.25) * tan(t1 - t2) * bend;
         float facing = dot(-inward, light);
-        float lit = pow(max(facing, 0.0), 1.5) + 0.45 * pow(max(-facing, 0.0), 1.5);
-        rim = clamp(lit * pow(sin(t1), 5.0), 0.0, 1.0) * rimLight;
-        rim = max(rim, clamp(1.6 - abs(s - 0.8), 0.0, 1.0) * 0.22 * rimLight);
+        float lit = pow(max(facing, 0.0), 1.8) + 0.35 * pow(max(-facing, 0.0), 1.8);
+        rim = clamp(lit * pow(sin(t1), 7.5), 0.0, 1.0) * rimLight;
+        rim = max(rim, clamp(1.1 - abs(s - 0.55), 0.0, 1.0) * 0.13 * rimLight);
     }
     half4 c = content.eval(xy + shiftBy);
     half3 rgb = c.a > 0.0 ? c.rgb / c.a : half3(0.0);

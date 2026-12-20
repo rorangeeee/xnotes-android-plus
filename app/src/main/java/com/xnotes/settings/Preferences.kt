@@ -130,6 +130,20 @@ data class Preferences(
     val pdfHeadingBookmarks: Boolean = true,
     /** The View menu's autoscroll speed in tenths of a paper millimetre per second; autoscroll itself always starts off. */
     val autoScrollSpeed: Int = AUTOSCROLL_DEFAULT,
+    /** OpenAI-compatible multimodal Vision API endpoint base URL (e.g. https://api.example.com/v1). */
+    val visionApiUrl: String = "",
+    /** Vision API key (device-local secret; excluded from settings backups). */
+    val visionApiKey: String = "",
+    /** Vision model identifier (case-sensitive on most providers). */
+    val visionModelId: String = "",
+    /** Default Git HTTPS username for per-notebook sync. */
+    val gitUsername: String = "",
+    /** Default Git HTTPS personal access token / password (device-local secret; excluded from settings backups). */
+    val gitToken: String = "",
+    /** Git commit author name. */
+    val gitAuthorName: String = DEFAULT_GIT_AUTHOR_NAME,
+    /** Git commit author email. */
+    val gitAuthorEmail: String = DEFAULT_GIT_AUTHOR_EMAIL,
 ) {
     /**
      * A new note's page size in document pixels. A named size is laid out under
@@ -222,6 +236,13 @@ data class Preferences(
         .put("show_extensions", showExtensions)
         .put("pdf_heading_bookmarks", pdfHeadingBookmarks)
         .put("autoscroll_speed", autoScrollSpeed)
+        .put("vision_api_url", visionApiUrl)
+        .put("vision_api_key", visionApiKey)
+        .put("vision_model_id", visionModelId)
+        .put("git_username", gitUsername)
+        .put("git_token", gitToken)
+        .put("git_author_name", gitAuthorName)
+        .put("git_author_email", gitAuthorEmail)
 
     companion object {
         /** The accent a two-tone setting saved without a seed of its own has always loaded as. */
@@ -251,6 +272,9 @@ data class Preferences(
         /** Settable range of the min/max zoom limits, in percent (within the hard zoom bounds). */
         const val ZOOM_LIMIT_MIN_PCT = 20
         const val ZOOM_LIMIT_MAX_PCT = 1600
+
+        const val DEFAULT_GIT_AUTHOR_NAME = "xnotes+"
+        const val DEFAULT_GIT_AUTHOR_EMAIL = "xnotes@local"
 
         fun fromJson(o: JSONObject?): Preferences {
             if (o == null) return Preferences()
@@ -363,6 +387,13 @@ data class Preferences(
                 showExtensions = o.optBoolean("show_extensions", false),
                 pdfHeadingBookmarks = o.optBoolean("pdf_heading_bookmarks", true),
                 autoScrollSpeed = o.optInt("autoscroll_speed", AUTOSCROLL_DEFAULT).coerceIn(AUTOSCROLL_MIN, AUTOSCROLL_MAX),
+                visionApiUrl = o.optString("vision_api_url", "").trim(),
+                visionApiKey = o.optString("vision_api_key", "").trim(),
+                visionModelId = o.optString("vision_model_id", "").trim(),
+                gitUsername = o.optString("git_username", "").trim(),
+                gitToken = o.optString("git_token", "").trim(),
+                gitAuthorName = o.optString("git_author_name", DEFAULT_GIT_AUTHOR_NAME).trim().ifEmpty { DEFAULT_GIT_AUTHOR_NAME },
+                gitAuthorEmail = o.optString("git_author_email", DEFAULT_GIT_AUTHOR_EMAIL).trim().ifEmpty { DEFAULT_GIT_AUTHOR_EMAIL },
             )
         }
     }

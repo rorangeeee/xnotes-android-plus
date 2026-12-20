@@ -132,6 +132,9 @@ object MarkdownParser {
             .build()
     }
 
+    /** Parse [text] directly into a CommonMark AST document (with tables, alerts, marks, and math). */
+    internal fun parseDocument(text: String): Node = parser.parse(text)
+
     /**
      * Parse [text] into flow paragraphs; pipe tables take [tableStyle] (with its header row on),
      * and ==marked== text [highlight].
@@ -475,7 +478,7 @@ object MarkdownParser {
 
     // --- ==highlight== ---
 
-    private class Marked : CustomNode()
+    internal class Marked : CustomNode()
 
     /** `==text==`, Obsidian's and many editors' highlight, as a delimiter run like `~~`. */
     private class MarkDelimiters : DelimiterProcessor {
@@ -498,10 +501,10 @@ object MarkdownParser {
     // --- maths ---
 
     /** A formula met inline: its LaTeX, and whether it was written in display form. */
-    private class MathInline(val latex: String, val display: Boolean) : CustomNode()
+    internal class MathInline(val latex: String, val display: Boolean) : CustomNode()
 
     /** A display equation written as a block: `$$` or `\[` on a line of its own, closed the same way. */
-    private class MathBlock : CustomBlock() {
+    internal class MathBlock : CustomBlock() {
         var latex = ""
     }
 

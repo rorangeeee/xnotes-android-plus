@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -91,7 +94,10 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One-tap filename templates offered beside the free-text field. */
 private val NAME_TEMPLATE_PRESETS = listOf(
@@ -723,6 +729,10 @@ fun PreferencesPane(
             )
 
             HorizontalDivider(color = palette.border.toComposeColor())
+            SectionTitle(stringResource(R.string.pref_vision_git))
+            VisionAndGitPreferencesSection(prefs, onUpdate = ::updateHome)
+
+            HorizontalDivider(color = palette.border.toComposeColor())
             SectionTitle(stringResource(R.string.pref_backup))
             Text(stringResource(R.string.pref_backup_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1155,5 +1165,139 @@ private fun OptionDropdown(options: List<Pair<String, String>>, selectedId: Stri
                 ChoiceMenuItem(id == selectedId, onClick = { onSelect(id); expanded = false }) { fg -> Text(lbl, color = fg) }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VisionAndGitPreferencesSection(prefs: Preferences, onUpdate: (Preferences) -> Unit) {
+    val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    var showApiKey by remember { mutableStateOf(false) }
+    var showGitToken by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<com.xnotes.platform.VisionApiClient.ConnectionTestResult?>(null) }
+
+    Text(stringResource(R.string.pref_vision_git_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+    OutlinedTextField(
+        value = prefs.visionApiUrl,
+        onValueChange = { onUpdate(prefs.copy(visionApiUrl = it)); testResult = null },
+        label = { Text(stringResource(R.string.pref_vision_api_url)) },
+        placeholder = { Text(stringResource(R.string.pref_vision_api_url_hint)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+        modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = prefs.visionApiKey,
+        onValueChange = { onUpdate(prefs.copy(visionApiKey = it)); testResult = null },
+        label = { Text(stringResource(R.string.pref_vision_api_key)) },
+        singleLine = true,
+        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showApiKey = !showApiKey }) {
+                Text(stringResource(if (showApiKey) R.string.hide_secret else R.string.show_secret), fontSize = 12.sp)
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+        modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = prefs.visionModelId,
+        onValueChange = { onUpdate(prefs.copy(visionModelId = it)); testResult = null },
+        label = { Text(stringResource(R.string.pref_vision_model_id)) },
+        placeholder = { Text(stringResource(R.string.pref_vision_model_id_hint)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(
+            enabled = !testing && prefs.visionApiUrl.isNotBlank() && prefs.visionApiKey.isNotBlank() && prefs.visionModelId.isNotBlank(),
+            onClick = {
+                testing = true
+                testResult = null
+                val url = prefs.visionApiUrl
+                val key = prefs.visionApiKey
+                val model = prefs.visionModelId
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        com.xnotes.platform.VisionApiClient.testConnection(url, key, model)
+                    }
+                    testResult = res
+                    testing = false
+                }
+            },
+        ) {
+            Text(stringResource(if (testing) R.string.pref_testing_connection else R.string.pref_test_connection), fontSize = 13.sp)
+        }
+    }
+    when (val res = testResult) {
+        is com.xnotes.platform.VisionApiClient.ConnectionTestResult.Ok -> {
+            val msg = if (res.exactModelFound) {
+                stringResource(R.string.pref_test_ok, prefs.visionModelId.trim())
+            } else {
+                stringResource(R.string.pref_test_ok_unlisted, res.modelCount)
+            }
+            Text(msg, color = palette.accent.toComposeColor(), fontSize = 12.sp)
+        }
+        is com.xnotes.platform.VisionApiClient.ConnectionTestResult.CaseMismatch -> {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(R.string.pref_test_case_mismatch, res.suggestedModelId),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                )
+                Chip(stringResource(R.string.pref_use_model_id, res.suggestedModelId), selected = false) {
+                    onUpdate(prefs.copy(visionModelId = res.suggestedModelId))
+                    testResult = com.xnotes.platform.VisionApiClient.ConnectionTestResult.Ok(true, 1)
+                }
+            }
+        }
+        is com.xnotes.platform.VisionApiClient.ConnectionTestResult.Error -> {
+            Text(stringResource(R.string.pref_test_failed, res.message), color = Color(0xFFD32F2F), fontSize = 12.sp)
+        }
+        null -> Unit
+    }
+
+    Spacer(Modifier.height(6.dp))
+    FieldLabel(stringResource(R.string.pref_git_defaults))
+    OutlinedTextField(
+        value = prefs.gitUsername,
+        onValueChange = { onUpdate(prefs.copy(gitUsername = it)) },
+        label = { Text(stringResource(R.string.pref_git_username)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = prefs.gitToken,
+        onValueChange = { onUpdate(prefs.copy(gitToken = it)) },
+        label = { Text(stringResource(R.string.pref_git_token)) },
+        singleLine = true,
+        visualTransformation = if (showGitToken) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showGitToken = !showGitToken }) {
+                Text(stringResource(if (showGitToken) R.string.hide_secret else R.string.show_secret), fontSize = 12.sp)
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+        modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(min = 280.dp, max = 460.dp).fillMaxWidth()) {
+        OutlinedTextField(
+            value = prefs.gitAuthorName,
+            onValueChange = { onUpdate(prefs.copy(gitAuthorName = it)) },
+            label = { Text(stringResource(R.string.pref_git_author_name)) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = prefs.gitAuthorEmail,
+            onValueChange = { onUpdate(prefs.copy(gitAuthorEmail = it)) },
+            label = { Text(stringResource(R.string.pref_git_author_email)) },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

@@ -113,7 +113,7 @@ data class GlassTuning(
                 blurDp = f(3.0, 9.0, 20.0),
                 sheetBlurDp = f(4.0, 12.0, 24.0),
                 saturation = f(1.5, 1.8, 1.6),
-                rim = if (dark) f(0.95, 0.85, 0.65) else f(0.9, 0.8, 0.6),
+                rim = if (dark) f(0.58, 0.48, 0.34) else f(0.55, 0.45, 0.32),
                 bend = f(1.0, 1.0, 0.8),
                 tintMatching = if (dark) f(0.16, 0.42, 0.70) else f(0.12, 0.50, 0.80),
                 tintContrasting = f(0.35, 0.62, 0.82),
