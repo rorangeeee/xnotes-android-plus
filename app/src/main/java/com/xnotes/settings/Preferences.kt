@@ -4,6 +4,9 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageSizeChoice
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.sync.GitIntervalMode
+import com.xnotes.core.sync.SyncSchedule
+import com.xnotes.core.sync.VisionIntervalMode
 import com.xnotes.core.util.NameTemplate
 import org.json.JSONObject
 
@@ -144,6 +147,14 @@ data class Preferences(
     val gitAuthorName: String = DEFAULT_GIT_AUTHOR_NAME,
     /** Git commit author email. */
     val gitAuthorEmail: String = DEFAULT_GIT_AUTHOR_EMAIL,
+    /** Global default Vision recognition interval mode. */
+    val visionIntervalMode: VisionIntervalMode = VisionIntervalMode.INCREMENTS,
+    /** Global default Vision recognition interval value (increments, hours, or days). */
+    val visionIntervalValue: Int = 1,
+    /** Global default Git sync interval mode. */
+    val gitIntervalMode: GitIntervalMode = GitIntervalMode.FOLLOW_VISION,
+    /** Global default Git sync interval value (hours or days when not following Vision). */
+    val gitIntervalValue: Int = 1,
 ) {
     /**
      * A new note's page size in document pixels. A named size is laid out under
@@ -243,6 +254,10 @@ data class Preferences(
         .put("git_token", gitToken)
         .put("git_author_name", gitAuthorName)
         .put("git_author_email", gitAuthorEmail)
+        .put("vision_interval_mode", visionIntervalMode.id)
+        .put("vision_interval_value", visionIntervalValue.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE))
+        .put("git_interval_mode", gitIntervalMode.id)
+        .put("git_interval_value", gitIntervalValue.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE))
 
     companion object {
         /** The accent a two-tone setting saved without a seed of its own has always loaded as. */
@@ -394,6 +409,10 @@ data class Preferences(
                 gitToken = o.optString("git_token", "").trim(),
                 gitAuthorName = o.optString("git_author_name", DEFAULT_GIT_AUTHOR_NAME).trim().ifEmpty { DEFAULT_GIT_AUTHOR_NAME },
                 gitAuthorEmail = o.optString("git_author_email", DEFAULT_GIT_AUTHOR_EMAIL).trim().ifEmpty { DEFAULT_GIT_AUTHOR_EMAIL },
+                visionIntervalMode = VisionIntervalMode.fromId(o.optString("vision_interval_mode", VisionIntervalMode.INCREMENTS.id)),
+                visionIntervalValue = o.optInt("vision_interval_value", 1).coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE),
+                gitIntervalMode = GitIntervalMode.fromId(o.optString("git_interval_mode", GitIntervalMode.FOLLOW_VISION.id)),
+                gitIntervalValue = o.optInt("git_interval_value", 1).coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE),
             )
         }
     }

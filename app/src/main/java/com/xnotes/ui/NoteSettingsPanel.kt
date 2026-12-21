@@ -1141,6 +1141,7 @@ private fun ColumnScope.SyncPage(editor: Editor, onBack: () -> Unit) {
     PanelHeader(stringResource(R.string.sync_title), onBack = onBack)
     NoteSyncSettingsEditor(
         initial = cfg.copy(docTitle = editor.title, docUri = editor.shownUri),
+        globalPrefs = prefs,
         apiReady = apiReady,
         activeState = syncManager.activeStateOf(noteKey),
         onSave = { updated -> syncManager.saveConfig(updated) },

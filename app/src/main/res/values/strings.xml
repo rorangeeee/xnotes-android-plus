@@ -1354,4 +1354,50 @@
     <string name="sync_close">Close</string>
     <string name="sync_git_not_ready">Enter a Git repository URL first.</string>
     <string name="sync_invalid_target_dir">Invalid target directory: %1$s</string>
+
+    <string name="pref_jump_to_section">Jump to section</string>
+    <string name="review_vision_git_settings">Vision &amp; Git settings</string>
+    <string name="review_word_count">%1$d words</string>
+    <string name="review_copy_code">Copy</string>
+    <string name="review_copied">Copied</string>
+
+    <string name="git_guide_button">Git sync guide</string>
+    <string name="git_guide_title">How Git Sync settings work</string>
+    <string name="git_guide_body">• Repository URL (HTTPS): Remote Git repo where this note’s Markdown file and cropped figure assets/ folder are pushed.\n• Target directory: Folder inside the repo (~ means repo root; e.g. notes/physics writes notes/physics/&lt;Note&gt;.md and notes/physics/assets/&lt;slug&gt;/). Other files in the repo are left untouched.\n• Branch: Optional branch to push to. Leave blank to auto-detect the remote default branch (e.g. main or master).\n• Token override: Leave blank to use the global Git token from Preferences. Fill only if this repo needs a separate HTTPS personal access token.\n• Sync interval: Defaults to running right after each Vision recognition update, or choose every N hours/days (only pushes when recognized content changed).\n• Conflicts &amp; Force sync: xnotes+ never auto-merges remote edits. If the remote branch moved ahead, it flags a conflict; Force sync aligns with remote, overwrites only this note’s Markdown and assets folder, and pushes.</string>
+
+    <string name="sync_git_requires_recognition">Enable Vision recognition first to use Git sync.</string>
+    <string name="pref_sync_intervals">Default Sync Intervals</string>
+    <string name="sync_vision_interval">Vision recognition interval</string>
+    <string name="sync_git_interval">Git sync interval</string>
+    <string name="sync_interval_global">Global</string>
+    <string name="sync_interval_increments">By increments</string>
+    <string name="sync_interval_follow_vision">After each Vision sync</string>
+    <string name="sync_interval_hours">Hours</string>
+    <string name="sync_interval_days">Days</string>
+    <string name="sync_interval_every">Every</string>
+    <string name="sync_interval_unit_increments">increments</string>
+    <string name="sync_interval_unit_hours">hours</string>
+    <string name="sync_interval_unit_days">days</string>
+    <string name="sync_interval_global_summary">Global default: %1$s</string>
+    <string name="sync_interval_increments_summary">Every %1$d incremental export(s)</string>
+    <string name="sync_interval_hours_summary">Every %1$d hour(s)</string>
+    <string name="sync_interval_days_summary">Every %1$d day(s)</string>
+    <string name="sync_interval_follow_summary">After each Vision recognition</string>
+
+    <string name="menu_enable_vision">Enable Vision recognition</string>
+    <string name="menu_disable_vision">Disable Vision recognition</string>
+    <string name="menu_enable_git_sync">Enable Git sync</string>
+    <string name="menu_disable_git_sync">Disable Git sync</string>
+    <string name="menu_sync_settings">Sync settings…</string>
+    <string name="msg_vision_enabled">Vision recognition enabled for “%1$s”</string>
+    <string name="msg_vision_disabled">Vision recognition disabled for “%1$s”</string>
+    <string name="msg_git_sync_enabled">Git sync enabled for “%1$s”</string>
+    <string name="msg_git_sync_disabled">Git sync disabled for “%1$s”</string>
+    <string name="msg_batch_vision_enabled">Enabled Vision recognition for %1$d note(s)</string>
+    <string name="msg_batch_vision_disabled">Disabled Vision recognition for %1$d note(s)</string>
+    <string name="msg_batch_git_enabled">Enabled Git sync for %1$d note(s)</string>
+    <string name="msg_batch_git_disabled">Disabled Git sync for %1$d note(s)</string>
+    <string name="batch_git_dialog_title">Enable Git sync</string>
+    <string name="batch_git_dialog_desc">Configure the destination Git repository for %1$d selected note(s).</string>
+    <string name="batch_git_apply">Enable</string>
 </resources>

@@ -10,12 +10,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.xnotes.core.sync.CropDirectiveParser
+import com.xnotes.core.sync.GitIntervalMode
 import com.xnotes.core.sync.MarkdownPageStore
+import com.xnotes.core.sync.SyncSchedule
 import com.xnotes.core.sync.UnifiedDiffApplier
+import com.xnotes.core.sync.VisionIntervalMode
 import com.xnotes.settings.Preferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +71,15 @@ class NoteSyncManager(
 
     val configStore = NoteSyncConfigStore(appContext) { bumpVersion() }
 
+    init {
+        scope.launch {
+            while (isActive) {
+                delay(SCHEDULE_CHECK_INTERVAL_MS)
+                checkScheduledSyncsSuspend()
+            }
+        }
+    }
+
     private fun bumpVersion() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             syncVersion++
@@ -80,10 +94,121 @@ class NoteSyncManager(
 
     fun isRecognitionEnabled(noteKey: String): Boolean = configStore.get(noteKey)?.recognitionEnabled == true
 
+    fun isGitEnabled(noteKey: String): Boolean =
+        configStore.get(noteKey)?.let { it.recognitionEnabled && it.gitEnabled } == true
+
     fun activeStateOf(noteKey: String): ActiveSyncState = activeStates[noteKey] ?: ActiveSyncState.IDLE
 
     fun saveConfig(config: NoteSyncConfig) {
-        configStore.put(config)
+        configStore.put(config.normalized())
+    }
+
+    /** Updates per-notebook sync toggles/target fields while enforcing Vision-before-Git. */
+    fun setNoteSyncFlags(
+        noteKey: String,
+        docTitle: String,
+        docUri: String?,
+        recognitionEnabled: Boolean? = null,
+        gitEnabled: Boolean? = null,
+        gitRepoUrl: String? = null,
+        gitTargetDir: String? = null,
+        gitBranch: String? = null,
+    ): NoteSyncConfig = configStore.update(noteKey, defaultTitle = docTitle, defaultUri = docUri) { cur ->
+        val nextRec = recognitionEnabled ?: cur.recognitionEnabled
+        val nextGit = if (!nextRec) false else (gitEnabled ?: cur.gitEnabled)
+        cur.copy(
+            docTitle = docTitle.ifBlank { cur.docTitle },
+            docUri = docUri ?: cur.docUri,
+            recognitionEnabled = nextRec,
+            gitEnabled = nextGit,
+            gitRepoUrl = gitRepoUrl?.trim() ?: cur.gitRepoUrl,
+            gitTargetDir = gitTargetDir?.trim()?.ifEmpty { "~" } ?: cur.gitTargetDir,
+            gitBranch = gitBranch?.trim() ?: cur.gitBranch,
+        )
+    }
+
+    /** Records an incremental page export and runs Vision/Git only when the configured interval is due. */
+    fun onIncrementalExport(noteKey: String) {
+        scope.launch {
+            val mutex = mutexes.getOrPut(noteKey) { Mutex() }
+            mutex.withLock {
+                val cfg = configStore.get(noteKey) ?: return@withLock
+                if (!cfg.recognitionEnabled) return@withLock
+                val updated = configStore.update(noteKey) {
+                    it.copy(pendingVisionIncrements = it.pendingVisionIncrements + 1)
+                }
+                val prefs = preferencesProvider()
+                val now = System.currentTimeMillis()
+                val pending = hasPendingPages(noteDirFor(noteKey))
+                if (SyncSchedule.shouldRunVision(
+                        schedule = updated.effectiveVisionSchedule(prefs),
+                        pendingIncrements = updated.pendingVisionIncrements,
+                        hasPendingPages = pending,
+                        lastVisionSyncMs = updated.lastVisionSyncMs,
+                        nowMs = now,
+                    )
+                ) {
+                    syncNotebookLocked(
+                        noteKey = noteKey,
+                        forceReRecognize = false,
+                        triggerGit = true,
+                        forceGit = false,
+                        respectGitSchedule = true,
+                    )
+                } else if (updated.gitEnabled && updated.gitRepoUrl.isNotBlank() && !updated.gitConflict) {
+                    if (SyncSchedule.shouldRunGit(
+                            schedule = updated.effectiveGitSchedule(prefs),
+                            afterVisionUpdate = false,
+                            gitDirty = updated.gitDirty,
+                            lastGitSyncMs = updated.lastGitSyncMs,
+                            nowMs = now,
+                        )
+                    ) {
+                        runGitSyncLocked(noteKey, updated, prefs, force = false)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Checks all enabled notebooks for time-based Vision or Git intervals that are due. */
+    fun checkScheduledSyncs() {
+        scope.launch { checkScheduledSyncsSuspend() }
+    }
+
+    private suspend fun checkScheduledSyncsSuspend() {
+        val prefs = preferencesProvider()
+        val now = System.currentTimeMillis()
+        for (cfg in configStore.allRecognitionEnabled()) {
+            val mutex = mutexes.getOrPut(cfg.noteKey) { Mutex() }
+            if (!mutex.tryLock()) continue
+            try {
+                val live = configStore.get(cfg.noteKey) ?: continue
+                if (!live.recognitionEnabled) continue
+                val visionSched = live.effectiveVisionSchedule(prefs)
+                val pending = hasPendingPages(noteDirFor(live.noteKey))
+                val visionDue = (visionSched.mode == VisionIntervalMode.HOURS || visionSched.mode == VisionIntervalMode.DAYS) &&
+                    SyncSchedule.shouldRunVision(visionSched, live.pendingVisionIncrements, pending, live.lastVisionSyncMs, now)
+                if (visionDue) {
+                    syncNotebookLocked(
+                        noteKey = live.noteKey,
+                        forceReRecognize = false,
+                        triggerGit = true,
+                        forceGit = false,
+                        respectGitSchedule = true,
+                    )
+                } else if (live.gitEnabled && live.gitRepoUrl.isNotBlank() && !live.gitConflict) {
+                    val gitSched = live.effectiveGitSchedule(prefs)
+                    val gitDue = (gitSched.mode == GitIntervalMode.HOURS || gitSched.mode == GitIntervalMode.DAYS) &&
+                        SyncSchedule.shouldRunGit(gitSched, afterVisionUpdate = false, gitDirty = live.gitDirty, lastGitSyncMs = live.lastGitSyncMs, nowMs = now)
+                    if (gitDue) {
+                        runGitSyncLocked(live.noteKey, live, prefs, force = false)
+                    }
+                }
+            } finally {
+                mutex.unlock()
+            }
+        }
     }
 
     fun enqueueSync(
@@ -91,9 +216,10 @@ class NoteSyncManager(
         forceReRecognize: Boolean = false,
         triggerGit: Boolean = true,
         forceGit: Boolean = false,
+        respectGitSchedule: Boolean = true,
     ) {
         scope.launch {
-            syncNotebook(noteKey, forceReRecognize, triggerGit, forceGit)
+            syncNotebook(noteKey, forceReRecognize, triggerGit, forceGit, respectGitSchedule)
         }
     }
 
@@ -108,16 +234,36 @@ class NoteSyncManager(
         forceReRecognize: Boolean = false,
         triggerGit: Boolean = true,
         forceGit: Boolean = false,
+        respectGitSchedule: Boolean = true,
     ) {
         val mutex = mutexes.getOrPut(noteKey) { Mutex() }
         mutex.withLock {
+            syncNotebookLocked(noteKey, forceReRecognize, triggerGit, forceGit, respectGitSchedule)
+        }
+    }
+
+    private suspend fun syncNotebookLocked(
+        noteKey: String,
+        forceReRecognize: Boolean,
+        triggerGit: Boolean,
+        forceGit: Boolean,
+        respectGitSchedule: Boolean,
+    ) {
             val cfg = configStore.get(noteKey) ?: return
             if (!cfg.recognitionEnabled) return
             val prefs = preferencesProvider()
             val noteDir = noteDirFor(noteKey)
             val metaFile = File(noteDir, "meta.json")
             if (!metaFile.exists()) {
-                if (triggerGit && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
+                val shouldGit = triggerGit && cfg.recognitionEnabled && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank() &&
+                    (forceGit || !respectGitSchedule || SyncSchedule.shouldRunGit(
+                        schedule = cfg.effectiveGitSchedule(prefs),
+                        afterVisionUpdate = false,
+                        gitDirty = cfg.gitDirty,
+                        lastGitSyncMs = cfg.lastGitSyncMs,
+                        nowMs = System.currentTimeMillis(),
+                    ))
+                if (shouldGit) {
                     runGitSyncLocked(noteKey, cfg, prefs, forceGit)
                 }
                 return
@@ -243,14 +389,25 @@ class NoteSyncManager(
                 val now = System.currentTimeMillis()
                 configStore.update(noteKey) {
                     it.copy(
+                        pendingVisionIncrements = 0,
+                        gitDirty = it.gitDirty || anyUpdated,
                         lastVisionSyncMs = if (anyUpdated || it.lastVisionSyncMs == 0L) now else it.lastVisionSyncMs,
                         lastError = null,
                     )
                 }
 
                 val latestCfg = configStore.get(noteKey) ?: cfg
-                if (triggerGit && latestCfg.gitEnabled && latestCfg.gitRepoUrl.isNotBlank()) {
-                    runGitSyncLocked(noteKey, latestCfg, prefs, forceGit)
+                if (triggerGit && latestCfg.recognitionEnabled && latestCfg.gitEnabled && latestCfg.gitRepoUrl.isNotBlank()) {
+                    val shouldGit = forceGit || !respectGitSchedule || SyncSchedule.shouldRunGit(
+                        schedule = latestCfg.effectiveGitSchedule(prefs),
+                        afterVisionUpdate = anyUpdated || (latestCfg.lastGitSyncMs == 0L && latestCfg.gitDirty),
+                        gitDirty = latestCfg.gitDirty,
+                        lastGitSyncMs = latestCfg.lastGitSyncMs,
+                        nowMs = now,
+                    )
+                    if (shouldGit) {
+                        runGitSyncLocked(noteKey, latestCfg, prefs, forceGit)
+                    }
                 }
             } catch (err: Exception) {
                 Log.e(TAG, "vision sync failed for $noteKey", err)
@@ -260,14 +417,13 @@ class NoteSyncManager(
             } finally {
                 setActive(noteKey, ActiveSyncState.IDLE)
             }
-        }
     }
 
     suspend fun gitSyncOnly(noteKey: String, force: Boolean = false) {
         val mutex = mutexes.getOrPut(noteKey) { Mutex() }
         mutex.withLock {
             val cfg = configStore.get(noteKey) ?: return
-            if (!cfg.gitEnabled || cfg.gitRepoUrl.isBlank()) return
+            if (!cfg.recognitionEnabled || !cfg.gitEnabled || cfg.gitRepoUrl.isBlank()) return
             runGitSyncLocked(noteKey, cfg, preferencesProvider(), force)
         }
     }
@@ -320,6 +476,7 @@ class NoteSyncManager(
                     configStore.update(noteKey) {
                         it.copy(
                             lastGitSyncMs = System.currentTimeMillis(),
+                            gitDirty = false,
                             gitConflict = false,
                             conflictMessage = null,
                             lastError = null,
@@ -511,8 +668,21 @@ class NoteSyncManager(
         }
     }
 
+    private fun hasPendingPages(noteDir: File): Boolean {
+        val metaFile = File(noteDir, "meta.json")
+        if (!metaFile.exists()) return false
+        return runCatching {
+            val arr = JSONObject(metaFile.readText(Charsets.UTF_8)).optJSONArray("pages") ?: return@runCatching false
+            for (i in 0 until arr.length()) {
+                if (arr.optJSONObject(i)?.optBoolean("needs_sync", false) == true) return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+    }
+
     companion object {
         private const val TAG = "xnotes.sync"
+        private const val SCHEDULE_CHECK_INTERVAL_MS = 15L * 60_000L
         private val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
     }
 }

@@ -112,6 +112,9 @@ internal class EntryActions(
     val exportPdf: (BrowseEntry) -> Unit,
     val convert: (BrowseEntry) -> Unit,
     val preview: (BrowseEntry) -> Unit,
+    val toggleVision: (BrowseEntry) -> Unit,
+    val toggleGitSync: (BrowseEntry) -> Unit,
+    val openSyncSettings: (BrowseEntry) -> Unit,
 )
 
 /** Everything an explorer layout draws from: the view, what's in it, and how to describe each item. */
@@ -320,6 +323,11 @@ internal fun convertLabel(e: BrowseEntry): Int? = if (e.isDir) null else when (D
 @Composable
 internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, onDismiss: () -> Unit) {
     val m = b.host.menu
+    val syncable = isSyncableNoteEntry(e)
+    @Suppress("UNUSED_VARIABLE") val syncVer = b.editor.noteSyncManager.syncVersion
+    val syncCfg = if (syncable) b.editor.noteSyncManager.configFor(entryNoteKey(e)) else null
+    val visionOn = syncCfg?.recognitionEnabled == true
+    val gitOn = visionOn && syncCfg?.gitEnabled == true
     EntryMenu(
         expanded, onDismiss,
         onRename = { m.rename(e) }, onCopy = { m.copy(e) }, onCut = { m.cut(e) }, onDelete = { m.delete(e) },
@@ -337,6 +345,12 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir) null else ({ m.preview(e) }),
         deleteLabel = b.deleteLabel,
+        showSyncActions = syncable,
+        visionEnabled = visionOn,
+        onToggleVision = if (syncable) ({ m.toggleVision(e) }) else null,
+        gitSyncEnabled = gitOn,
+        onToggleGitSync = if (syncable) ({ m.toggleGitSync(e) }) else null,
+        onSyncSettings = if (syncable) ({ m.openSyncSettings(e) }) else null,
     )
 }
 

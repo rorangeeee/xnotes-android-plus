@@ -112,9 +112,24 @@ object MarkdownPageStore {
         return RenderedMarkdown(fullText = sb.toString(), ranges = ranges)
     }
 
+    /** Removes `<!-- xnotes:page:N -->` / `<!-- /xnotes:page:N -->` markers for continuous reading. */
+    fun stripPageMarkers(markdown: String): String {
+        if (markdown.isBlank()) return ""
+        return markdown
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .filterNot { parseOpenMarker(it) != null || parseCloseMarker(it) != null }
+            .joinToString("\n")
+            .replace(EXCESS_BLANK_LINES, "\n\n")
+            .trim()
+    }
+
     /** Short filesystem-safe subdirectory name so assets from multiple notebooks never collide in Git. */
     fun assetDirSlug(noteKey: String): String {
         val clean = noteKey.lowercase().trim().replace(NON_SLUG, "-").trim('-', '_')
         return clean.take(48).trim('-', '_').ifEmpty { "note" }
     }
+
+    private val EXCESS_BLANK_LINES = Regex("""\n{3,}""")
 }

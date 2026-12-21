@@ -764,6 +764,10 @@ class SettingsTest {
         assertEquals("", empty.gitToken)
         assertEquals(Preferences.DEFAULT_GIT_AUTHOR_NAME, empty.gitAuthorName)
         assertEquals(Preferences.DEFAULT_GIT_AUTHOR_EMAIL, empty.gitAuthorEmail)
+        assertEquals(com.xnotes.core.sync.VisionIntervalMode.INCREMENTS, empty.visionIntervalMode)
+        assertEquals(1, empty.visionIntervalValue)
+        assertEquals(com.xnotes.core.sync.GitIntervalMode.FOLLOW_VISION, empty.gitIntervalMode)
+        assertEquals(1, empty.gitIntervalValue)
 
         val filled = Preferences(
             visionApiUrl = "https://api.example.com/v1",
@@ -773,6 +777,10 @@ class SettingsTest {
             gitToken = "tok-123",
             gitAuthorName = "Alice",
             gitAuthorEmail = "alice@example.com",
+            visionIntervalMode = com.xnotes.core.sync.VisionIntervalMode.HOURS,
+            visionIntervalValue = 6,
+            gitIntervalMode = com.xnotes.core.sync.GitIntervalMode.DAYS,
+            gitIntervalValue = 2,
         )
         val back = Settings.fromJson(Settings(prefs = filled).toJson()).prefs
         assertEquals(filled.visionApiUrl, back.visionApiUrl)
@@ -782,5 +790,23 @@ class SettingsTest {
         assertEquals(filled.gitToken, back.gitToken)
         assertEquals(filled.gitAuthorName, back.gitAuthorName)
         assertEquals(filled.gitAuthorEmail, back.gitAuthorEmail)
+        assertEquals(com.xnotes.core.sync.VisionIntervalMode.HOURS, back.visionIntervalMode)
+        assertEquals(6, back.visionIntervalValue)
+        assertEquals(com.xnotes.core.sync.GitIntervalMode.DAYS, back.gitIntervalMode)
+        assertEquals(2, back.gitIntervalValue)
+
+        val wild = JSONObject().put(
+            "prefs",
+            JSONObject()
+                .put("vision_interval_mode", "bogus")
+                .put("vision_interval_value", 0)
+                .put("git_interval_mode", "bogus")
+                .put("git_interval_value", 99999),
+        )
+        val clamped = Settings.fromJson(wild).prefs
+        assertEquals(com.xnotes.core.sync.VisionIntervalMode.INCREMENTS, clamped.visionIntervalMode)
+        assertEquals(1, clamped.visionIntervalValue)
+        assertEquals(com.xnotes.core.sync.GitIntervalMode.FOLLOW_VISION, clamped.gitIntervalMode)
+        assertEquals(com.xnotes.core.sync.SyncSchedule.MAX_INTERVAL_VALUE, clamped.gitIntervalValue)
     }
 }

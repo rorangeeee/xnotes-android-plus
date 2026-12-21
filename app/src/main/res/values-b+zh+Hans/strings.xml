@@ -1018,4 +1018,50 @@
     <string name="sync_close">关闭</string>
     <string name="sync_git_not_ready">请先填写 Git 仓库地址。</string>
     <string name="sync_invalid_target_dir">目标目录无效：%1$s</string>
+
+    <string name="pref_jump_to_section">跳转到分类</string>
+    <string name="review_vision_git_settings">视觉与 Git 设置</string>
+    <string name="review_word_count">%1$d 字</string>
+    <string name="review_copy_code">复制</string>
+    <string name="review_copied">已复制</string>
+
+    <string name="git_guide_button">Git 同步说明</string>
+    <string name="git_guide_title">Git 同步参数说明</string>
+    <string name="git_guide_body">• 仓库地址（HTTPS）：存放识别后的 Markdown 文档与 assets/ 插图目录的远端 Git 仓库。\n• 目标目录：仓库内的子路径（~ 表示根目录；例如 notes/physics 会写入 notes/physics/&lt;笔记名&gt;.md 和 notes/physics/assets/&lt;slug&gt;/），不会影响仓库中的其他文件。\n• 分支：可选推送分支名；留空时自动探测远端默认分支（如 main 或 master）。\n• 独立令牌覆盖：留空时沿用偏好设置中的全局 Git 令牌；仅当此仓库需要单独的 HTTPS 访问令牌时填写。\n• 同步间隔：默认跟随每次视觉识别完成后自动同步，也可改为每 N 小时/天（仅在识别内容有更新时推送）。\n• 冲突与强制同步：应用不会自动三方合并远端修改。若远端已有新提交会标记冲突；点击“强制同步”会在保留仓库其他文件的前提下，用本地此笔记的 Markdown 和插图目录覆盖并推送。</string>
+
+    <string name="sync_git_requires_recognition">请先开启视觉识别，再启用 Git 同步。</string>
+    <string name="pref_sync_intervals">默认同步间隔</string>
+    <string name="sync_vision_interval">视觉识别间隔</string>
+    <string name="sync_git_interval">Git 同步间隔</string>
+    <string name="sync_interval_global">跟随全局</string>
+    <string name="sync_interval_increments">按增量次</string>
+    <string name="sync_interval_follow_vision">跟随识别</string>
+    <string name="sync_interval_hours">按小时</string>
+    <string name="sync_interval_days">按天</string>
+    <string name="sync_interval_every">每</string>
+    <string name="sync_interval_unit_increments">次增量</string>
+    <string name="sync_interval_unit_hours">小时</string>
+    <string name="sync_interval_unit_days">天</string>
+    <string name="sync_interval_global_summary">跟随全局：%1$s</string>
+    <string name="sync_interval_increments_summary">每 %1$d 次增量识别一次</string>
+    <string name="sync_interval_hours_summary">每 %1$d 小时一次</string>
+    <string name="sync_interval_days_summary">每 %1$d 天一次</string>
+    <string name="sync_interval_follow_summary">跟随每次视觉识别</string>
+
+    <string name="menu_enable_vision">开启视觉识别</string>
+    <string name="menu_disable_vision">关闭视觉识别</string>
+    <string name="menu_enable_git_sync">开启 Git 同步</string>
+    <string name="menu_disable_git_sync">关闭 Git 同步</string>
+    <string name="menu_sync_settings">同步设置…</string>
+    <string name="msg_vision_enabled">已为“%1$s”开启视觉识别</string>
+    <string name="msg_vision_disabled">已关闭“%1$s”的视觉识别</string>
+    <string name="msg_git_sync_enabled">已为“%1$s”开启 Git 同步</string>
+    <string name="msg_git_sync_disabled">已关闭“%1$s”的 Git 同步</string>
+    <string name="msg_batch_vision_enabled">已为 %1$d 篇笔记开启视觉识别</string>
+    <string name="msg_batch_vision_disabled">已关闭 %1$d 篇笔记的视觉识别</string>
+    <string name="msg_batch_git_enabled">已为 %1$d 篇笔记开启 Git 同步</string>
+    <string name="msg_batch_git_disabled">已关闭 %1$d 篇笔记的 Git 同步</string>
+    <string name="batch_git_dialog_title">批量开启 Git 同步</string>
+    <string name="batch_git_dialog_desc">为所选 %1$d 篇笔记配置目标 Git 仓库与目录。</string>
+    <string name="batch_git_apply">开启</string>
 </resources>

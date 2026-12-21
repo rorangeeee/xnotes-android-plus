@@ -401,6 +401,7 @@ object XnotesIcons {
 
     // About / feedback links.
     val info = icon(circle(12.0, 12.0, 10.0), "M12 16v-4", "M12 8h.01")
+    val help = icon(circle(12.0, 12.0, 10.0), "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01")
     val bug = icon(
         "M8 2l1.88 1.88", "M14.12 3.88 16 2",
         "M9 7.13v-1a3.003 3.003 0 1 1 6 0v1",

@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -11,7 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -30,10 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,10 +55,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -66,7 +73,6 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,18 +88,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.sync.GitIntervalMode
 import com.xnotes.core.sync.GitPathResolver
 import com.xnotes.core.sync.MarkdownPageStore
+import com.xnotes.core.sync.SyncSchedule
+import com.xnotes.core.sync.VisionIntervalMode
 import com.xnotes.core.text.MarkdownParser
 import com.xnotes.platform.ActiveSyncState
 import com.xnotes.platform.AndroidText
 import com.xnotes.platform.MathRendering
 import com.xnotes.platform.NoteSyncConfig
 import com.xnotes.platform.ReviewNotebookInfo
+import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.commonmark.ext.gfm.alerts.Alert
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
@@ -131,6 +142,9 @@ import kotlin.math.roundToInt
 private val CONFLICT_COLOR = Color(0xFFD97706)
 private val ERROR_COLOR = Color(0xFFD32F2F)
 private val OK_COLOR = Color(0xFF2E7D32)
+private val HTML_COMMENT_LINE = Regex("""^\s*<!--.*-->\s*$""")
+private val MD_LINK_TARGET = Regex("""\([^)\r\n]*\)""")
+private val LATIN_WORD = Regex("""[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*""")
 
 /** Backstage "Review" ("复习") pane showing all recognition-enabled notebooks and a read-only Markdown reader. */
 @Composable
@@ -161,6 +175,7 @@ fun ReviewPane(
         val liveCfg = syncManager.configFor(cfg.noteKey) ?: cfg
         NoteSyncSettingsDialog(
             initial = liveCfg,
+            globalPrefs = prefs,
             apiReady = apiReady,
             activeState = syncManager.activeStateOf(cfg.noteKey),
             onDismiss = { editingConfigFor = null },
@@ -176,6 +191,7 @@ fun ReviewPane(
         ReviewReaderView(
             info = selected,
             version = version + refreshTick,
+            compact = compact,
             onBack = { selectedNoteKey = null },
             onOpenSettings = { editingConfigFor = selected.config },
             onRecognizeNow = { syncManager.enqueueSync(selected.config.noteKey, forceReRecognize = false) },
@@ -193,7 +209,10 @@ fun ReviewPane(
             onSelect = { selectedNoteKey = it.config.noteKey },
             onOpenSettings = { editingConfigFor = it.config },
             onGitSync = { info, force -> syncManager.enqueueGitSync(info.config.noteKey, force = force) },
-            onRefresh = { refreshTick++ },
+            onRefresh = {
+                syncManager.checkScheduledSyncs()
+                refreshTick++
+            },
         )
     }
 }
@@ -234,13 +253,23 @@ private fun ReviewListView(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
-            if (!apiReady) {
-                TextButton(onClick = onOpenPreferences) {
-                    Text(stringResource(R.string.review_configure_api), fontSize = 13.sp)
-                }
-            }
             TextButton(onClick = onRefresh) {
-                Text(stringResource(R.string.review_refresh), fontSize = 13.sp)
+                Text(stringResource(R.string.review_refresh), fontSize = 13.sp, maxLines = 1)
+            }
+            TextButton(onClick = onOpenPreferences) {
+                Icon(
+                    XnotesIcons.sliders,
+                    contentDescription = null,
+                    tint = if (apiReady) palette.textDim.toComposeColor() else palette.accent.toComposeColor(),
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    stringResource(if (apiReady) R.string.review_vision_git_settings else R.string.review_configure_api),
+                    color = if (apiReady) palette.text.toComposeColor() else palette.accent.toComposeColor(),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                )
             }
         }
 
@@ -337,7 +366,7 @@ private fun ReviewNotebookCard(
             if (info.pendingPages > 0) {
                 Text(stringResource(R.string.review_pending_summary, info.pendingPages), color = CONFLICT_COLOR, fontSize = 12.sp)
             }
-            if (cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
+            if (cfg.recognitionEnabled && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
                 Text("Git: ${cfg.gitTargetDir}", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
             }
         }
@@ -352,7 +381,7 @@ private fun ReviewNotebookCard(
             TextButton(onClick = onSettings) {
                 Text(stringResource(R.string.review_open_settings), fontSize = 12.sp)
             }
-            if (cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
+            if (cfg.recognitionEnabled && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
                 TextButton(enabled = info.activeState == ActiveSyncState.IDLE, onClick = { onGitSync(false) }) {
                     Text(stringResource(R.string.sync_git_now), fontSize = 12.sp)
                 }
@@ -388,10 +417,12 @@ private fun StatusBadge(info: ReviewNotebookInfo) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewReaderView(
     info: ReviewNotebookInfo,
     version: Int,
+    compact: Boolean,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onRecognizeNow: () -> Unit,
@@ -405,34 +436,39 @@ private fun ReviewReaderView(
             else ""
         }
     }
+    val cleanMarkdown = remember(markdown) { MarkdownPageStore.stripPageMarkers(markdown) }
+    val doc = remember(cleanMarkdown) { MarkdownParser.parseDocument(cleanMarkdown) }
+    val wordCount = remember(cleanMarkdown) { countReadableUnits(cleanMarkdown) }
+    val hideTitleHeading = remember(doc, info.config.docTitle) {
+        val first = doc.firstChild
+        first is Heading && first.level == 1 &&
+            collectPlainText(first).trim().equals(info.config.docTitle.trim(), ignoreCase = true)
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
                 Icon(XnotesIcons.prev, stringResource(R.string.back), tint = palette.text.toComposeColor())
             }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(
-                    info.config.docTitle,
-                    color = palette.text.toComposeColor(),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(info.markdownFileName, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            }
+            Text(
+                info.markdownFileName,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            )
             StatusBadge(info)
             Spacer(Modifier.width(4.dp))
             TextButton(enabled = info.activeState == ActiveSyncState.IDLE, onClick = onRecognizeNow) {
-                Text(stringResource(R.string.sync_recognize_now), fontSize = 12.sp)
+                Text(stringResource(R.string.sync_recognize_now), fontSize = 12.sp, maxLines = 1)
             }
-            if (info.config.gitEnabled && info.config.gitRepoUrl.isNotBlank()) {
+            if (info.config.recognitionEnabled && info.config.gitEnabled && info.config.gitRepoUrl.isNotBlank()) {
                 TextButton(enabled = info.activeState == ActiveSyncState.IDLE, onClick = { onGitSync(false) }) {
-                    Text(stringResource(R.string.sync_git_now), fontSize = 12.sp)
+                    Text(stringResource(R.string.sync_git_now), fontSize = 12.sp, maxLines = 1)
                 }
             }
             IconButton(onClick = onOpenSettings) {
@@ -461,9 +497,9 @@ private fun ReviewReaderView(
             Spacer(Modifier.height(8.dp))
         }
 
-        HorizontalDivider(color = palette.border.toComposeColor())
+        HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.6f))
 
-        if (markdown.isBlank()) {
+        if (cleanMarkdown.isBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     stringResource(R.string.review_no_markdown),
@@ -472,25 +508,63 @@ private fun ReviewReaderView(
                 )
             }
         } else {
-            val doc = remember(markdown) { MarkdownParser.parseDocument(markdown) }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 20.dp),
+                    .background(palette.bg.toComposeColor())
+                    .verticalScroll(rememberScrollState()),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 SelectionContainer {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 780.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(palette.surface.toComposeColor())
-                            .padding(horizontal = 24.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .widthIn(max = 760.dp)
+                            .padding(
+                                start = if (compact) 20.dp else 44.dp,
+                                end = if (compact) 20.dp else 44.dp,
+                                top = 28.dp,
+                                bottom = 72.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        RenderBlockChildren(doc, info.noteDir, indentLevel = 0)
+                        if (!hideTitleHeading) {
+                            Text(
+                                info.config.docTitle,
+                                color = palette.text.toComposeColor(),
+                                fontSize = if (compact) 25.sp else 30.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = if (compact) 32.sp else 38.sp,
+                            )
+                        }
+                        // Obsidian-style quiet document metadata strip.
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.review_word_count, wordCount),
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 12.sp,
+                            )
+                            if (info.updatedMs > 0L) {
+                                Text(
+                                    formatTime(info.updatedMs),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (info.config.recognitionEnabled && info.config.gitEnabled && info.config.gitRepoUrl.isNotBlank()) {
+                                Text(
+                                    "Git · ${info.config.gitTargetDir}",
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.45f))
+                        Spacer(Modifier.height(2.dp))
+                        RenderBlockChildren(doc, info.noteDir, indentLevel = 0, parentTaskChecked = false)
                     }
                 }
             }
@@ -518,11 +592,109 @@ private fun ConflictBanner(message: String, enabled: Boolean, onForceSync: () ->
     }
 }
 
+// --- Shared Git guide & interval controls ---
+
+/** Compact "?" button that opens a concise dialog explaining each Git sync setting. */
+@Composable
+internal fun GitSyncGuideButton() {
+    var open by remember { mutableStateOf(false) }
+    val palette = LocalPalette.current
+    IconButton(
+        onClick = { open = true },
+        modifier = Modifier.size(32.dp),
+    ) {
+        Icon(
+            XnotesIcons.help,
+            contentDescription = stringResource(R.string.git_guide_button),
+            tint = palette.textDim.toComposeColor(),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.git_guide_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        stringResource(R.string.git_guide_body),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) {
+                    Text(stringResource(R.string.sync_close))
+                }
+            },
+        )
+    }
+}
+
+/** Positive integer input row ("Every [N] unit") used by both Preferences and per-note sync settings. */
+@Composable
+internal fun IntervalCountRow(
+    value: Int,
+    unit: String,
+    onValueChange: (Int) -> Unit,
+) {
+    val palette = LocalPalette.current
+    var text by remember { mutableStateOf(value.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE).toString()) }
+    LaunchedEffect(value) {
+        if (text.toIntOrNull() != value) text = value.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE).toString()
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.sync_interval_every),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 13.sp,
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { raw ->
+                val digits = raw.filter { it.isDigit() }.take(3)
+                text = digits
+                digits.toIntOrNull()?.takeIf { it >= 1 }?.let {
+                    onValueChange(it.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE))
+                }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            modifier = Modifier.width(84.dp),
+        )
+        Text(
+            unit,
+            color = palette.text.toComposeColor(),
+            fontSize = 13.sp,
+        )
+    }
+}
+
+@Composable
+private fun formatVisionInterval(mode: VisionIntervalMode, value: Int): String = when (mode) {
+    VisionIntervalMode.INCREMENTS -> stringResource(R.string.sync_interval_increments_summary, value.coerceAtLeast(1))
+    VisionIntervalMode.HOURS -> stringResource(R.string.sync_interval_hours_summary, value.coerceAtLeast(1))
+    VisionIntervalMode.DAYS -> stringResource(R.string.sync_interval_days_summary, value.coerceAtLeast(1))
+}
+
+@Composable
+private fun formatGitInterval(mode: GitIntervalMode, value: Int): String = when (mode) {
+    GitIntervalMode.FOLLOW_VISION -> stringResource(R.string.sync_interval_follow_summary)
+    GitIntervalMode.HOURS -> stringResource(R.string.sync_interval_hours_summary, value.coerceAtLeast(1))
+    GitIntervalMode.DAYS -> stringResource(R.string.sync_interval_days_summary, value.coerceAtLeast(1))
+}
+
 // --- Shared per-notebook sync configuration editor & dialog ---
 
 @Composable
 internal fun NoteSyncSettingsDialog(
     initial: NoteSyncConfig,
+    globalPrefs: Preferences,
     apiReady: Boolean,
     activeState: ActiveSyncState,
     onDismiss: () -> Unit,
@@ -541,6 +713,7 @@ internal fun NoteSyncSettingsDialog(
             ) {
                 NoteSyncSettingsEditor(
                     initial = initial,
+                    globalPrefs = globalPrefs,
                     apiReady = apiReady,
                     activeState = activeState,
                     onSave = onSave,
@@ -562,6 +735,7 @@ internal fun NoteSyncSettingsDialog(
 @Composable
 internal fun NoteSyncSettingsEditor(
     initial: NoteSyncConfig,
+    globalPrefs: Preferences,
     apiReady: Boolean,
     activeState: ActiveSyncState,
     onSave: (NoteSyncConfig) -> Unit,
@@ -571,11 +745,15 @@ internal fun NoteSyncSettingsEditor(
 ) {
     val palette = LocalPalette.current
     var recEnabled by remember(initial.noteKey) { mutableStateOf(initial.recognitionEnabled) }
-    var gitEnabled by remember(initial.noteKey) { mutableStateOf(initial.gitEnabled) }
+    var gitEnabled by remember(initial.noteKey) { mutableStateOf(initial.recognitionEnabled && initial.gitEnabled) }
     var repoUrl by remember(initial.noteKey) { mutableStateOf(initial.gitRepoUrl) }
     var targetDir by remember(initial.noteKey) { mutableStateOf(initial.gitTargetDir) }
     var branch by remember(initial.noteKey) { mutableStateOf(initial.gitBranch) }
     var tokenOverride by remember(initial.noteKey) { mutableStateOf(initial.gitTokenOverride) }
+    var visionMode by remember(initial.noteKey) { mutableStateOf(initial.visionIntervalMode) }
+    var visionValue by remember(initial.noteKey) { mutableIntStateOf(initial.visionIntervalValue) }
+    var gitMode by remember(initial.noteKey) { mutableStateOf(initial.gitIntervalMode) }
+    var gitValue by remember(initial.noteKey) { mutableIntStateOf(initial.gitIntervalValue) }
     var showToken by remember { mutableStateOf(false) }
 
     val targetDirError = remember(targetDir) {
@@ -589,16 +767,25 @@ internal fun NoteSyncSettingsEditor(
         dir: String = targetDir,
         br: String = branch,
         tok: String = tokenOverride,
+        vMode: VisionIntervalMode? = visionMode,
+        vVal: Int = visionValue,
+        gMode: GitIntervalMode? = gitMode,
+        gVal: Int = gitValue,
     ) {
+        val safeGit = if (rec) git else false
         onSave(
             initial.copy(
                 recognitionEnabled = rec,
-                gitEnabled = git,
+                gitEnabled = safeGit,
                 gitRepoUrl = url.trim(),
                 gitTargetDir = dir.trim().ifEmpty { "~" },
                 gitBranch = br.trim(),
                 gitTokenOverride = tok.trim(),
-            ),
+                visionIntervalMode = vMode,
+                visionIntervalValue = vVal.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE),
+                gitIntervalMode = gMode,
+                gitIntervalValue = gVal.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE),
+            ).normalized(),
         )
     }
 
@@ -614,7 +801,8 @@ internal fun NoteSyncSettingsEditor(
         )
         Switch(checked = recEnabled, onCheckedChange = {
             recEnabled = it
-            persist(rec = it)
+            if (!it) gitEnabled = false
+            persist(rec = it, git = if (it) gitEnabled else false)
         })
     }
     Text(stringResource(R.string.sync_recognition_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp, lineHeight = 17.sp)
@@ -632,6 +820,50 @@ internal fun NoteSyncSettingsEditor(
                 Text(stringResource(R.string.sync_rerecognize_all), fontSize = 12.sp)
             }
         }
+
+        Spacer(Modifier.height(2.dp))
+        Text(stringResource(R.string.sync_vision_interval), color = palette.text.toComposeColor(), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PanelChip(stringResource(R.string.sync_interval_global), selected = visionMode == null) {
+                visionMode = null
+                persist(vMode = null)
+            }
+            PanelChip(stringResource(R.string.sync_interval_increments), selected = visionMode == VisionIntervalMode.INCREMENTS) {
+                visionMode = VisionIntervalMode.INCREMENTS
+                persist(vMode = VisionIntervalMode.INCREMENTS)
+            }
+            PanelChip(stringResource(R.string.sync_interval_hours), selected = visionMode == VisionIntervalMode.HOURS) {
+                visionMode = VisionIntervalMode.HOURS
+                persist(vMode = VisionIntervalMode.HOURS)
+            }
+            PanelChip(stringResource(R.string.sync_interval_days), selected = visionMode == VisionIntervalMode.DAYS) {
+                visionMode = VisionIntervalMode.DAYS
+                persist(vMode = VisionIntervalMode.DAYS)
+            }
+        }
+        val activeVisionMode = visionMode
+        if (activeVisionMode == null) {
+            Text(
+                stringResource(R.string.sync_interval_global_summary, formatVisionInterval(globalPrefs.visionIntervalMode, globalPrefs.visionIntervalValue)),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 11.5.sp,
+            )
+        } else {
+            IntervalCountRow(
+                value = visionValue,
+                unit = stringResource(
+                    when (activeVisionMode) {
+                        VisionIntervalMode.INCREMENTS -> R.string.sync_interval_unit_increments
+                        VisionIntervalMode.HOURS -> R.string.sync_interval_unit_hours
+                        VisionIntervalMode.DAYS -> R.string.sync_interval_unit_days
+                    },
+                ),
+                onValueChange = { next ->
+                    visionValue = next
+                    persist(vVal = next)
+                },
+            )
+        }
     }
 
     if (initial.lastVisionSyncMs > 0L) {
@@ -645,20 +877,38 @@ internal fun NoteSyncSettingsEditor(
     HorizontalDivider(color = palette.border.toComposeColor())
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(R.string.sync_enable_git),
-            color = palette.text.toComposeColor(),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+        Row(
             modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                stringResource(R.string.sync_enable_git),
+                color = if (recEnabled) palette.text.toComposeColor() else palette.textDim.toComposeColor(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            GitSyncGuideButton()
+        }
+        Switch(
+            checked = recEnabled && gitEnabled,
+            enabled = recEnabled,
+            onCheckedChange = {
+                if (!recEnabled) return@Switch
+                gitEnabled = it
+                persist(git = it)
+            },
         )
-        Switch(checked = gitEnabled, onCheckedChange = {
-            gitEnabled = it
-            persist(git = it)
-        })
     }
 
-    if (gitEnabled) {
+    if (!recEnabled) {
+        Text(
+            stringResource(R.string.sync_git_requires_recognition),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        )
+    } else if (gitEnabled) {
         OutlinedTextField(
             value = repoUrl,
             onValueChange = { repoUrl = it; persist(url = it) },
@@ -701,6 +951,48 @@ internal fun NoteSyncSettingsEditor(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth(),
         )
+
+        Spacer(Modifier.height(2.dp))
+        Text(stringResource(R.string.sync_git_interval), color = palette.text.toComposeColor(), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PanelChip(stringResource(R.string.sync_interval_global), selected = gitMode == null) {
+                gitMode = null
+                persist(gMode = null)
+            }
+            PanelChip(stringResource(R.string.sync_interval_follow_vision), selected = gitMode == GitIntervalMode.FOLLOW_VISION) {
+                gitMode = GitIntervalMode.FOLLOW_VISION
+                persist(gMode = GitIntervalMode.FOLLOW_VISION)
+            }
+            PanelChip(stringResource(R.string.sync_interval_hours), selected = gitMode == GitIntervalMode.HOURS) {
+                gitMode = GitIntervalMode.HOURS
+                persist(gMode = GitIntervalMode.HOURS)
+            }
+            PanelChip(stringResource(R.string.sync_interval_days), selected = gitMode == GitIntervalMode.DAYS) {
+                gitMode = GitIntervalMode.DAYS
+                persist(gMode = GitIntervalMode.DAYS)
+            }
+        }
+        val activeGitMode = gitMode
+        if (activeGitMode == null) {
+            Text(
+                stringResource(R.string.sync_interval_global_summary, formatGitInterval(globalPrefs.gitIntervalMode, globalPrefs.gitIntervalValue)),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 11.5.sp,
+            )
+        } else if (activeGitMode == GitIntervalMode.HOURS || activeGitMode == GitIntervalMode.DAYS) {
+            IntervalCountRow(
+                value = gitValue,
+                unit = stringResource(
+                    if (activeGitMode == GitIntervalMode.HOURS) R.string.sync_interval_unit_hours
+                    else R.string.sync_interval_unit_days,
+                ),
+                onValueChange = { next ->
+                    gitValue = next
+                    persist(gVal = next)
+                },
+            )
+        }
+
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
                 enabled = !busy && repoUrl.isNotBlank() && targetDirError == null,
@@ -730,7 +1022,7 @@ internal fun NoteSyncSettingsEditor(
         Text(stringResource(R.string.sync_status_recognizing), color = palette.accent.toComposeColor(), fontSize = 12.sp)
     } else if (activeState == ActiveSyncState.SYNCING_GIT) {
         Text(stringResource(R.string.sync_status_syncing), color = palette.accent.toComposeColor(), fontSize = 12.sp)
-    } else if (initial.gitConflict) {
+    } else if (recEnabled && initial.gitConflict) {
         ConflictBanner(
             message = initial.conflictMessage ?: stringResource(R.string.sync_conflict_help),
             enabled = repoUrl.isNotBlank() && targetDirError == null,
@@ -744,80 +1036,125 @@ internal fun NoteSyncSettingsEditor(
 private fun formatTime(ms: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
 
-// --- Read-only Markdown AST Renderer ---
+// --- Obsidian-style Read-only Markdown AST Renderer ---
 
 @Composable
-private fun RenderBlockChildren(parent: Node, noteDir: File, indentLevel: Int) {
+private fun RenderBlockChildren(
+    parent: Node,
+    noteDir: File,
+    indentLevel: Int,
+    parentTaskChecked: Boolean = false,
+) {
     var child = parent.firstChild
     while (child != null) {
-        RenderBlock(child, noteDir, indentLevel)
+        RenderBlock(child, noteDir, indentLevel, parentTaskChecked)
         child = child.next
     }
 }
 
 @Composable
-private fun RenderBlock(node: Node, noteDir: File, indentLevel: Int) {
+private fun RenderBlock(
+    node: Node,
+    noteDir: File,
+    indentLevel: Int,
+    parentTaskChecked: Boolean,
+) {
     val palette = LocalPalette.current
     when (node) {
         is HtmlBlock -> {
-            val rawLines = node.literal.replace("\r\n", "\n").split('\n')
-            for (line in rawLines) {
-                val pageNum = MarkdownPageStore.parseOpenMarker(line)
-                if (pageNum != null) {
-                    PageMarkerDivider(pageNum)
-                } else if (MarkdownPageStore.parseCloseMarker(line) != null || line.isBlank()) {
-                    // Closing page markers stay hidden in the reader view.
-                } else {
-                    Text(line, color = palette.textDim.toComposeColor(), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            // Hide internal page markers and HTML comments in reading view.
+            val visibleLines = node.literal
+                .replace("\r\n", "\n")
+                .split('\n')
+                .filterNot {
+                    it.isBlank() ||
+                        MarkdownPageStore.parseOpenMarker(it) != null ||
+                        MarkdownPageStore.parseCloseMarker(it) != null ||
+                        HTML_COMMENT_LINE.matches(it)
                 }
+            if (visibleLines.isNotEmpty()) {
+                Text(
+                    visibleLines.joinToString("\n"),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 19.sp,
+                )
             }
         }
         is Heading -> {
-            val size = when (node.level) {
-                1 -> 24.sp
-                2 -> 20.sp
-                3 -> 17.sp
-                else -> 15.sp
+            val (size, weight, topPad) = when (node.level) {
+                1 -> Triple(24f, FontWeight.ExtraBold, 14.dp)
+                2 -> Triple(20f, FontWeight.Bold, 12.dp)
+                3 -> Triple(17.5f, FontWeight.SemiBold, 8.dp)
+                4 -> Triple(15.5f, FontWeight.SemiBold, 6.dp)
+                5 -> Triple(14.5f, FontWeight.SemiBold, 4.dp)
+                else -> Triple(13.5f, FontWeight.Medium, 4.dp)
             }
-            RichInlineParagraph(
-                node = node,
-                noteDir = noteDir,
-                fontSizeSp = size.value,
-                baseWeight = FontWeight.Bold,
-                topPadding = if (node.level <= 2) 8.dp else 4.dp,
-            )
-            if (node.level <= 2) {
-                HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.6f))
+            Column(Modifier.fillMaxWidth().padding(top = topPad), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RichInlineParagraph(
+                    node = node,
+                    noteDir = noteDir,
+                    fontSizeSp = size,
+                    baseWeight = weight,
+                    baseColor = if (node.level == 6) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
+                    lineHeightMultiplier = 1.32f,
+                )
+                if (node.level <= 2) {
+                    HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.55f))
+                }
             }
         }
         is MarkdownParser.MathBlock -> {
-            MathBlockView(node.latex, fontSizePt = 16.0)
+            MathBlockView(node.latex, fontSizePt = 16.5)
         }
         is MdParagraph -> {
             val lone = node.firstChild?.takeIf { it.next == null }
             when {
-                lone is MarkdownParser.MathInline && lone.display -> MathBlockView(lone.latex, fontSizePt = 16.0)
+                lone is MarkdownParser.MathInline && lone.display -> MathBlockView(lone.latex, fontSizePt = 16.5)
                 lone is MdImage -> LocalFigureView(noteDir, lone.destination, imageAltText(lone))
-                else -> RichInlineParagraph(node = node, noteDir = noteDir, fontSizeSp = 15f, baseWeight = FontWeight.Normal)
+                else -> RichInlineParagraph(
+                    node = node,
+                    noteDir = noteDir,
+                    fontSizeSp = 15.5f,
+                    baseWeight = FontWeight.Normal,
+                    baseColor = if (parentTaskChecked) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
+                    strikeThrough = parentTaskChecked,
+                )
             }
         }
         is FencedCodeBlock -> CodeBlockView(node.literal.removeSuffix("\n"), node.info.orEmpty().trim())
         is IndentedCodeBlock -> CodeBlockView(node.literal.removeSuffix("\n"), "")
         is BulletList -> {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = (indentLevel * 12).dp)) {
+            val bulletGlyph = when (indentLevel % 3) {
+                0 -> "•"
+                1 -> "◦"
+                else -> "▪"
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = (if (indentLevel > 0) 20 else 4).dp),
+            ) {
                 var item = node.firstChild
                 while (item != null) {
                     if (item is ListItem) {
                         val task = item.firstChild as? TaskListItemMarker
+                        val checked = task?.isChecked == true
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                             if (task != null) {
-                                Checkbox(checked = task.isChecked, onCheckedChange = null, modifier = Modifier.size(22.dp).padding(top = 2.dp))
-                                Spacer(Modifier.width(6.dp))
+                                TaskCheckBadge(checked)
+                                Spacer(Modifier.width(9.dp))
                             } else {
-                                Text("•", color = palette.accent.toComposeColor(), fontSize = 15.sp, modifier = Modifier.width(18.dp))
+                                Text(
+                                    bulletGlyph,
+                                    color = palette.accent.toComposeColor(),
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(18.dp).padding(top = 1.dp),
+                                )
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                RenderBlockChildren(item, noteDir, indentLevel + 1)
+                                RenderBlockChildren(item, noteDir, indentLevel + 1, parentTaskChecked = checked)
                             }
                         }
                     }
@@ -827,14 +1164,23 @@ private fun RenderBlock(node: Node, noteDir: File, indentLevel: Int) {
         }
         is OrderedList -> {
             var num = node.markerStartNumber ?: 1
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = (indentLevel * 12).dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = (if (indentLevel > 0) 20 else 4).dp),
+            ) {
                 var item = node.firstChild
                 while (item != null) {
                     if (item is ListItem) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                            Text("$num.", color = palette.accent.toComposeColor(), fontSize = 14.sp, modifier = Modifier.width(24.dp))
+                            Text(
+                                "$num.",
+                                color = palette.accent.toComposeColor(),
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.width(26.dp).padding(top = 1.5.dp),
+                            )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                RenderBlockChildren(item, noteDir, indentLevel + 1)
+                                RenderBlockChildren(item, noteDir, indentLevel + 1, parentTaskChecked = false)
                             }
                         }
                         num++
@@ -844,86 +1190,158 @@ private fun RenderBlock(node: Node, noteDir: File, indentLevel: Int) {
             }
         }
         is BlockQuote -> {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(palette.bg.toComposeColor().copy(alpha = 0.5f), MaterialTheme.shapes.small)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Box(Modifier.width(3.dp).height(20.dp).background(palette.accent.toComposeColor()))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    RenderBlockChildren(node, noteDir, indentLevel)
-                }
-            }
-        }
-        is Alert -> {
             val accent = palette.accent.toComposeColor()
+            val surface = palette.surface.toComposeColor().copy(alpha = 0.65f)
+            val shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
-                    .background(accent.copy(alpha = 0.08f))
-                    .border(1.dp, accent.copy(alpha = 0.3f), MaterialTheme.shapes.small)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .clip(shape)
+                    .background(surface)
+                    .drawBehind {
+                        val barW = 3.dp.toPx()
+                        drawRect(color = accent, topLeft = Offset.Zero, size = Size(barW, size.height))
+                    }
+                    .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(node.type.uppercase(), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                RenderBlockChildren(node, noteDir, indentLevel)
+                RenderBlockChildren(node, noteDir, indentLevel, parentTaskChecked = false)
             }
         }
-        is ThematicBreak -> HorizontalDivider(color = palette.border.toComposeColor(), modifier = Modifier.padding(vertical = 4.dp))
+        is Alert -> {
+            val (accent, icon) = calloutStyle(node.type, palette.accent.toComposeColor())
+            val shape = RoundedCornerShape(8.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(accent.copy(alpha = 0.08f))
+                    .drawBehind {
+                        val barW = 3.5.dp.toPx()
+                        drawRect(color = accent, topLeft = Offset.Zero, size = Size(barW, size.height))
+                    }
+                    .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Text(
+                        node.type.uppercase(),
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                RenderBlockChildren(node, noteDir, indentLevel, parentTaskChecked = false)
+            }
+        }
+        is ThematicBreak -> HorizontalDivider(
+            color = palette.border.toComposeColor().copy(alpha = 0.65f),
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
         is TableBlock -> TableBlockView(node, noteDir)
         else -> {
-            if (node.firstChild != null) RenderBlockChildren(node, noteDir, indentLevel)
+            if (node.firstChild != null) RenderBlockChildren(node, noteDir, indentLevel, parentTaskChecked)
         }
     }
 }
 
+private fun calloutStyle(type: String, fallback: Color): Pair<Color, ImageVector> = when (type.uppercase()) {
+    "TIP", "HINT" -> Color(0xFF10B981) to XnotesIcons.idea
+    "WARNING", "ATTENTION" -> CONFLICT_COLOR to XnotesIcons.info
+    "CAUTION", "DANGER" -> Color(0xFFDC2626) to XnotesIcons.info
+    "IMPORTANT" -> Color(0xFF8B5CF6) to XnotesIcons.bookmark
+    else -> fallback to XnotesIcons.info
+}
+
 @Composable
-private fun PageMarkerDivider(pageNumber: Int) {
+private fun TaskCheckBadge(checked: Boolean) {
     val palette = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val accent = palette.accent.toComposeColor()
+    Box(
+        Modifier
+            .padding(top = 4.dp)
+            .size(17.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (checked) accent else Color.Transparent)
+            .border(1.5.dp, if (checked) accent else palette.border.toComposeColor(), RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center,
     ) {
-        HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.7f), modifier = Modifier.weight(1f))
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(palette.bg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(999.dp))
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-        ) {
-            Text(
-                stringResource(R.string.review_page_badge, pageNumber),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            )
+        if (checked) {
+            Icon(XnotesIcons.check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
         }
-        HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.7f), modifier = Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun CodeBlockView(code: String, lang: String) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    val shape = RoundedCornerShape(8.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.bg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(shape)
+            .background(palette.surface.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.7f), shape),
     ) {
-        if (lang.isNotEmpty()) {
-            Text(lang, color = palette.textDim.toComposeColor(), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        DisableSelection {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(palette.bg.toComposeColor().copy(alpha = 0.55f))
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    lang.ifEmpty { "code" },
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable {
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("code", code))
+                            copied = true
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        if (copied) XnotesIcons.check else XnotesIcons.copy,
+                        contentDescription = null,
+                        tint = if (copied) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        stringResource(if (copied) R.string.review_copied else R.string.review_copy_code),
+                        color = if (copied) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                        fontSize = 11.5.sp,
+                    )
+                }
+            }
         }
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Text(code, color = palette.text.toComposeColor(), fontSize = 13.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp)
+        HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.5f))
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp)) {
+            Text(
+                code,
+                color = palette.text.toComposeColor(),
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 20.sp,
+            )
         }
     }
 }
@@ -956,34 +1374,44 @@ private fun TableBlockView(table: TableBlock, noteDir: File) {
             }
         }
     }
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .clip(MaterialTheme.shapes.small)
-            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small),
+            .clip(shape)
+            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.75f), shape),
     ) {
         Column {
-            for ((isHead, cells) in rows) {
-                Row(
-                    Modifier.background(if (isHead) palette.bg.toComposeColor() else Color.Transparent),
-                ) {
+            var bodyIndex = 0
+            for ((rowIdx, entry) in rows.withIndex()) {
+                val (isHead, cells) = entry
+                val rowBg = when {
+                    isHead -> palette.surface.toComposeColor()
+                    bodyIndex % 2 == 1 -> palette.surface.toComposeColor().copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                }
+                if (!isHead) bodyIndex++
+                Row(Modifier.background(rowBg)) {
                     for (cell in cells) {
                         Box(
                             Modifier
-                                .widthIn(min = 96.dp, max = 260.dp)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .widthIn(min = 104.dp, max = 280.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                         ) {
                             RichInlineParagraph(
                                 node = cell,
                                 noteDir = noteDir,
-                                fontSizeSp = 13f,
+                                fontSizeSp = 13.5f,
                                 baseWeight = if (isHead) FontWeight.SemiBold else FontWeight.Normal,
+                                lineHeightMultiplier = 1.45f,
                             )
                         }
                     }
                 }
-                HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.6f))
+                if (rowIdx < rows.lastIndex) {
+                    HorizontalDivider(color = palette.border.toComposeColor().copy(alpha = 0.5f))
+                }
             }
         }
     }
@@ -1008,7 +1436,7 @@ private fun MathBlockView(latex: String, fontSizePt: Double) {
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         val pair = rendered
@@ -1028,7 +1456,7 @@ private fun MathBlockView(latex: String, fontSizePt: Double) {
                 color = textColor,
                 fontFamily = FontFamily.Serif,
                 fontStyle = FontStyle.Italic,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
             )
         }
     }
@@ -1049,27 +1477,28 @@ private fun LocalFigureView(noteDir: File, destination: String, caption: String)
         }
     }
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val bmp = bitmap
         if (bmp != null) {
+            val shape = RoundedCornerShape(8.dp)
             Image(
                 bitmap = bmp,
                 contentDescription = caption,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
-                    .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+                    .clip(shape)
+                    .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.7f), shape)
                     .background(Color.White),
             )
         } else {
             Text(
                 "[$caption]",
                 color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontStyle = FontStyle.Italic,
             )
         }
@@ -1085,14 +1514,15 @@ private fun RichInlineParagraph(
     noteDir: File,
     fontSizeSp: Float,
     baseWeight: FontWeight,
-    topPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    baseColor: Color = LocalPalette.current.text.toComposeColor(),
+    strikeThrough: Boolean = false,
+    lineHeightMultiplier: Float = 1.65f,
 ) {
     val palette = LocalPalette.current
-    val textColor = palette.text.toComposeColor()
     val accentColor = palette.accent.toComposeColor()
-    val codeBg = palette.bg.toComposeColor()
+    val codeBg = palette.surface.toComposeColor()
     val uriHandler = LocalUriHandler.current
-    val rgba = remember(textColor) { textColor.toRgba() }
+    val rgba = remember(baseColor) { baseColor.toRgba() }
 
     val inlineMathExprs = remember(node) { collectInlineMath(node) }
     val mathBitmaps by produceState<Map<Int, Pair<ImageBitmap, Pair<Double, Double>>>>(
@@ -1118,7 +1548,7 @@ private fun RichInlineParagraph(
         }
     }
 
-    val (annotated, inlineContent, embeddedImages) = remember(node, textColor, accentColor, codeBg, mathBitmaps) {
+    val (annotated, inlineContent, embeddedImages) = remember(node, baseColor, strikeThrough, accentColor, codeBg, mathBitmaps) {
         val builder = AnnotatedString.Builder()
         val contentMap = LinkedHashMap<String, InlineTextContent>()
         val extraImages = ArrayList<Pair<String, String>>()
@@ -1127,8 +1557,14 @@ private fun RichInlineParagraph(
         fun walk(n: Node, style: SpanStyle) {
             when (n) {
                 is MdText -> builder.withStyle(style) { append(n.literal) }
-                is Code -> builder.withStyle(style.copy(fontFamily = FontFamily.Monospace, background = codeBg)) {
-                    append(n.literal)
+                is Code -> builder.withStyle(
+                    style.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = (fontSizeSp * 0.88f).sp,
+                        background = codeBg,
+                    ),
+                ) {
+                    append(" ${n.literal} ")
                 }
                 is StrongEmphasis -> {
                     var c = n.firstChild
@@ -1144,7 +1580,7 @@ private fun RichInlineParagraph(
                 }
                 is MarkdownParser.Marked -> {
                     var c = n.firstChild
-                    while (c != null) { walk(c, style.copy(background = accentColor.copy(alpha = 0.25f))); c = c.next }
+                    while (c != null) { walk(c, style.copy(background = accentColor.copy(alpha = 0.24f))); c = c.next }
                 }
                 is Link -> {
                     val target = MarkdownParser.linkTarget(n.destination)
@@ -1197,7 +1633,12 @@ private fun RichInlineParagraph(
             }
         }
 
-        val baseStyle = SpanStyle(color = textColor, fontWeight = baseWeight, fontSize = fontSizeSp.sp)
+        val baseStyle = SpanStyle(
+            color = baseColor,
+            fontWeight = baseWeight,
+            fontSize = fontSizeSp.sp,
+            textDecoration = if (strikeThrough) TextDecoration.LineThrough else null,
+        )
         var child = node.firstChild
         while (child != null) {
             walk(child, baseStyle)
@@ -1206,19 +1647,58 @@ private fun RichInlineParagraph(
         Triple(builder.toAnnotatedString(), contentMap, extraImages)
     }
 
-    Column(Modifier.padding(top = topPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (annotated.isNotEmpty()) {
             Text(
                 text = annotated,
                 inlineContent = inlineContent,
-                lineHeight = (fontSizeSp * 1.48f).sp,
-                color = textColor,
+                lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+                color = baseColor,
             )
         }
         for ((dest, cap) in embeddedImages) {
             LocalFigureView(noteDir, dest, cap)
         }
     }
+}
+
+private fun countReadableUnits(markdown: String): Int {
+    if (markdown.isBlank()) return 0
+    val cleaned = markdown.replace(MD_LINK_TARGET, " ")
+    var cjk = 0
+    val nonCjk = StringBuilder(cleaned.length)
+    for (ch in cleaned) {
+        if (Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN ||
+            Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HIRAGANA ||
+            Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.KATAKANA ||
+            Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HANGUL
+        ) {
+            cjk++
+            nonCjk.append(' ')
+        } else {
+            nonCjk.append(ch)
+        }
+    }
+    return cjk + LATIN_WORD.findAll(nonCjk).count()
+}
+
+private fun collectPlainText(node: Node): String {
+    val sb = StringBuilder()
+    fun walk(n: Node) {
+        when (n) {
+            is MdText -> sb.append(n.literal)
+            is Code -> sb.append(n.literal)
+            else -> {
+                var c = n.firstChild
+                while (c != null) {
+                    walk(c)
+                    c = c.next
+                }
+            }
+        }
+    }
+    walk(node)
+    return sb.toString()
 }
 
 private fun collectInlineMath(node: Node): List<String> {

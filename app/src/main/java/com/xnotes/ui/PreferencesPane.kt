@@ -40,11 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +60,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalDensity
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,6 +84,9 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.ExplorerLayout
+import com.xnotes.core.sync.GitIntervalMode
+import com.xnotes.core.sync.SyncSchedule
+import com.xnotes.core.sync.VisionIntervalMode
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
@@ -98,6 +106,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** One-tap filename templates offered beside the free-text field. */
 private val NAME_TEMPLATE_PRESETS = listOf(
@@ -118,6 +127,22 @@ private val tapGestureOptions = listOf(
     "debug" to R.string.show_debug_menu,
 )
 
+/** Top-level categories shown in the Preferences header jump menu. */
+enum class PreferencesSection(val labelRes: Int) {
+    GENERAL(R.string.pref_general),
+    INPUT(R.string.pref_input),
+    NEW_NOTES(R.string.pref_new_notes),
+    PAGE(R.string.pref_page),
+    HOME_EXPLORER(R.string.pref_home_explorer),
+    PDF_EXPORT(R.string.pref_pdf_export),
+    PERFORMANCE(R.string.pref_performance),
+    CODE_HIGHLIGHTING(R.string.pref_code_highlighting),
+    FONTS(R.string.pref_fonts),
+    TOOLBAR(R.string.pref_toolbar),
+    VISION_GIT(R.string.pref_vision_git),
+    BACKUP(R.string.pref_backup),
+}
+
 /**
  * Preferences as a backstage pane (spec 10 §8). Edits apply live — each change is
  * pushed straight to the [Editor] (and persisted), so theme/page tweaks are seen
@@ -135,6 +160,8 @@ fun PreferencesPane(
     onImportFont: () -> Unit = {},
     onBackup: (export: Boolean) -> Unit = {},
     onClose: (() -> Unit)? = null,
+    initialSection: PreferencesSection? = null,
+    onInitialSectionHandled: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
@@ -154,6 +181,36 @@ fun PreferencesPane(
     LaunchedEffect(editor.prefsVersion) { prefs = editor.preferences }
 
     val scrollState = rememberScrollState()
+    val jumpScope = rememberCoroutineScope()
+    val sectionOffsets = remember { mutableStateMapOf<PreferencesSection, Int>() }
+    val sections = remember(editor.treeSitterAvailable) {
+        PreferencesSection.entries.filter { it != PreferencesSection.CODE_HIGHLIGHTING || editor.treeSitterAvailable }
+    }
+    val currentSection by remember(sections) {
+        derivedStateOf {
+            val threshold = scrollState.value + 48
+            var active = sections.first()
+            for (sec in sections) {
+                val y = sectionOffsets[sec] ?: continue
+                if (y <= threshold) active = sec else break
+            }
+            active
+        }
+    }
+    fun sectionAnchor(section: PreferencesSection): Modifier =
+        Modifier.onGloballyPositioned { sectionOffsets[section] = it.positionInParent().y.roundToInt() }
+    val pendingOffset = initialSection?.let { sectionOffsets[it] }
+    LaunchedEffect(initialSection, pendingOffset) {
+        val target = initialSection ?: return@LaunchedEffect
+        if (target == PreferencesSection.CODE_HIGHLIGHTING && !editor.treeSitterAvailable) {
+            onInitialSectionHandled()
+            return@LaunchedEffect
+        }
+        val y = sectionOffsets[target] ?: return@LaunchedEffect
+        withFrameNanos {}
+        scrollState.animateScrollTo((y - 8).coerceIn(0, scrollState.maxValue))
+        onInitialSectionHandled()
+    }
     // Which bar the toolbar section is arranging. The two are separate layouts, so the drag state
     // below always belongs to whichever is on screen.
     var canvasTab by remember { mutableStateOf(false) }
@@ -231,9 +288,61 @@ fun PreferencesPane(
                 }
                 Spacer(Modifier.width(4.dp))
             }
-            Text(stringResource(R.string.preferences), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { update(Preferences()) }) { Text(stringResource(R.string.reset_to_defaults), fontSize = 13.sp) }
+            Text(
+                stringResource(R.string.preferences),
+                color = palette.text.toComposeColor(),
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.width(10.dp))
+            var sectionMenuOpen by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+                        .clickable { sectionMenuOpen = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(currentSection.labelRes),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        XnotesIcons.chevronDown,
+                        contentDescription = stringResource(R.string.pref_jump_to_section),
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                DropdownMenu(expanded = sectionMenuOpen, onDismissRequest = { sectionMenuOpen = false }) {
+                    sections.forEach { sec ->
+                        ChoiceMenuItem(
+                            selected = sec == currentSection,
+                            onClick = {
+                                sectionMenuOpen = false
+                                val targetY = sectionOffsets[sec]?.let { (it - 8).coerceAtLeast(0) } ?: 0
+                                jumpScope.launch {
+                                    scrollState.animateScrollTo(targetY.coerceIn(0, scrollState.maxValue))
+                                }
+                            },
+                        ) { fg ->
+                            Text(stringResource(sec.labelRes), color = fg, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = { update(Preferences()) }) { Text(stringResource(R.string.reset_to_defaults), fontSize = 13.sp, maxLines = 1) }
         }
         Spacer(Modifier.height(12.dp))
         Column(
@@ -242,7 +351,7 @@ fun PreferencesPane(
                 .onGloballyPositioned { viewport = it.boundsInRoot() },
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SectionTitle(stringResource(R.string.pref_general))
+            SectionTitle(stringResource(R.string.pref_general), sectionAnchor(PreferencesSection.GENERAL))
             FieldLabel(stringResource(R.string.pref_ui_theme))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip(stringResource(R.string.theme_system), prefs.uiAppearance == "system") { update(prefs.copy(uiAppearance = "system")) }
@@ -282,7 +391,7 @@ fun PreferencesPane(
             CheckRow(stringResource(R.string.pref_keep_screen_on), prefs.keepScreenOn) { update(prefs.copy(keepScreenOn = it)) }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_input))
+            SectionTitle(stringResource(R.string.pref_input), sectionAnchor(PreferencesSection.INPUT))
             CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
             CheckRow(stringResource(R.string.pref_scroll_momentum), prefs.scrollMomentum) { update(prefs.copy(scrollMomentum = it)) }
             FieldLabel(stringResource(R.string.pref_zoom_lock_pan))
@@ -322,7 +431,7 @@ fun PreferencesPane(
             CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_new_notes))
+            SectionTitle(stringResource(R.string.pref_new_notes), sectionAnchor(PreferencesSection.NEW_NOTES))
             FieldLabel(stringResource(R.string.pref_filename_template))
             Text(
                 stringResource(R.string.pref_filename_template_help),
@@ -349,7 +458,7 @@ fun PreferencesPane(
             )
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_page))
+            SectionTitle(stringResource(R.string.pref_page), sectionAnchor(PreferencesSection.PAGE))
             FieldLabel(stringResource(R.string.pref_default_page_size))
             SizeDropdown(prefs.defaultPageSize) { it?.let { size -> update(prefs.copy(defaultPageSize = size)) } }
             if (prefs.defaultPageSize == PageSize.CUSTOM) {
@@ -393,7 +502,7 @@ fun PreferencesPane(
             }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_home_explorer))
+            SectionTitle(stringResource(R.string.pref_home_explorer), sectionAnchor(PreferencesSection.HOME_EXPLORER))
             Text(
                 stringResource(R.string.pref_home_explorer_help),
                 color = palette.textDim.toComposeColor(),
@@ -486,13 +595,13 @@ fun PreferencesPane(
             CheckRow(stringResource(R.string.pref_show_extensions), prefs.showExtensions) { updateHome(prefs.copy(showExtensions = it)) }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_pdf_export))
+            SectionTitle(stringResource(R.string.pref_pdf_export), sectionAnchor(PreferencesSection.PDF_EXPORT))
             CheckRow(stringResource(R.string.pref_pdf_heading_bookmarks), prefs.pdfHeadingBookmarks) {
                 updateHome(prefs.copy(pdfHeadingBookmarks = it))
             }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_performance))
+            SectionTitle(stringResource(R.string.pref_performance), sectionAnchor(PreferencesSection.PERFORMANCE))
             // The first stop is Automatic; the rest run from the least a user may set to the most this device allows.
             val cacheMin = com.xnotes.canvas.CacheBudget.MIN_MB
             val cacheStep = com.xnotes.canvas.CacheBudget.STEP_MB
@@ -554,7 +663,7 @@ fun PreferencesPane(
 
             if (editor.treeSitterAvailable) {
                 HorizontalDivider(color = palette.border.toComposeColor())
-                SectionTitle(stringResource(R.string.pref_code_highlighting))
+                SectionTitle(stringResource(R.string.pref_code_highlighting), sectionAnchor(PreferencesSection.CODE_HIGHLIGHTING))
 
                 val langOptions = editor.scmLanguages().map { it to it }
                 FieldLabel(stringResource(R.string.pref_default_code_language))
@@ -587,7 +696,7 @@ fun PreferencesPane(
             }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_fonts))
+            SectionTitle(stringResource(R.string.pref_fonts), sectionAnchor(PreferencesSection.FONTS))
             Text(
                 stringResource(R.string.pref_fonts_help),
                 color = palette.textDim.toComposeColor(),
@@ -610,7 +719,7 @@ fun PreferencesPane(
             }
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_toolbar))
+            SectionTitle(stringResource(R.string.pref_toolbar), sectionAnchor(PreferencesSection.TOOLBAR))
             // The look, like the swatch count below, is one setting for both bars.
             val look = prefs.toolbarLook
             FieldLabel(stringResource(R.string.pref_toolbar_style))
@@ -729,11 +838,11 @@ fun PreferencesPane(
             )
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_vision_git))
+            SectionTitle(stringResource(R.string.pref_vision_git), sectionAnchor(PreferencesSection.VISION_GIT))
             VisionAndGitPreferencesSection(prefs, onUpdate = ::updateHome)
 
             HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_backup))
+            SectionTitle(stringResource(R.string.pref_backup), sectionAnchor(PreferencesSection.BACKUP))
             Text(stringResource(R.string.pref_backup_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { onBackup(true) }) { Text(stringResource(R.string.export_settings), fontSize = 13.sp) }
@@ -780,8 +889,8 @@ fun PreferencesPane(
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, color = LocalPalette.current.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = LocalPalette.current.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = modifier)
 }
 
 /** One stylus side button: the tool it arms while held, and the action a click of it runs. */
@@ -1261,7 +1370,58 @@ private fun VisionAndGitPreferencesSection(prefs: Preferences, onUpdate: (Prefer
     }
 
     Spacer(Modifier.height(6.dp))
-    FieldLabel(stringResource(R.string.pref_git_defaults))
+    FieldLabel(stringResource(R.string.pref_sync_intervals))
+    Text(stringResource(R.string.sync_vision_interval), color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip(stringResource(R.string.sync_interval_increments), prefs.visionIntervalMode == VisionIntervalMode.INCREMENTS) {
+            onUpdate(prefs.copy(visionIntervalMode = VisionIntervalMode.INCREMENTS))
+        }
+        Chip(stringResource(R.string.sync_interval_hours), prefs.visionIntervalMode == VisionIntervalMode.HOURS) {
+            onUpdate(prefs.copy(visionIntervalMode = VisionIntervalMode.HOURS))
+        }
+        Chip(stringResource(R.string.sync_interval_days), prefs.visionIntervalMode == VisionIntervalMode.DAYS) {
+            onUpdate(prefs.copy(visionIntervalMode = VisionIntervalMode.DAYS))
+        }
+    }
+    IntervalCountRow(
+        value = prefs.visionIntervalValue,
+        unit = stringResource(
+            when (prefs.visionIntervalMode) {
+                VisionIntervalMode.INCREMENTS -> R.string.sync_interval_unit_increments
+                VisionIntervalMode.HOURS -> R.string.sync_interval_unit_hours
+                VisionIntervalMode.DAYS -> R.string.sync_interval_unit_days
+            },
+        ),
+        onValueChange = { onUpdate(prefs.copy(visionIntervalValue = it.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE))) },
+    )
+    Text(stringResource(R.string.sync_git_interval), color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip(stringResource(R.string.sync_interval_follow_vision), prefs.gitIntervalMode == GitIntervalMode.FOLLOW_VISION) {
+            onUpdate(prefs.copy(gitIntervalMode = GitIntervalMode.FOLLOW_VISION))
+        }
+        Chip(stringResource(R.string.sync_interval_hours), prefs.gitIntervalMode == GitIntervalMode.HOURS) {
+            onUpdate(prefs.copy(gitIntervalMode = GitIntervalMode.HOURS))
+        }
+        Chip(stringResource(R.string.sync_interval_days), prefs.gitIntervalMode == GitIntervalMode.DAYS) {
+            onUpdate(prefs.copy(gitIntervalMode = GitIntervalMode.DAYS))
+        }
+    }
+    if (prefs.gitIntervalMode != GitIntervalMode.FOLLOW_VISION) {
+        IntervalCountRow(
+            value = prefs.gitIntervalValue,
+            unit = stringResource(
+                if (prefs.gitIntervalMode == GitIntervalMode.HOURS) R.string.sync_interval_unit_hours
+                else R.string.sync_interval_unit_days,
+            ),
+            onValueChange = { onUpdate(prefs.copy(gitIntervalValue = it.coerceIn(1, SyncSchedule.MAX_INTERVAL_VALUE))) },
+        )
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FieldLabel(stringResource(R.string.pref_git_defaults))
+        GitSyncGuideButton()
+    }
     OutlinedTextField(
         value = prefs.gitUsername,
         onValueChange = { onUpdate(prefs.copy(gitUsername = it)) },

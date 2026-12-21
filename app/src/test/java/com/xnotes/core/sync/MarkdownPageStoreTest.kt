@@ -33,6 +33,12 @@ class MarkdownPageStoreTest {
         assertEquals(mapOf(1 to "Page one", 3 to "Page three line 1\nPage three line 2"), parsed)
     }
 
+    @Test fun stripPageMarkersReturnsContinuousMarkdown() {
+        val raw = "<!-- xnotes:page:1 -->\n# Title\n\nParagraph 1\n<!-- /xnotes:page:1 -->\n\n\n<!-- xnotes:page:2 -->\nParagraph 2\n<!-- /xnotes:page:2 -->\n"
+        assertEquals("# Title\n\nParagraph 1\n\nParagraph 2", MarkdownPageStore.stripPageMarkers(raw))
+        assertEquals("", MarkdownPageStore.stripPageMarkers("   \n<!-- xnotes:page:1 -->\n<!-- /xnotes:page:1 -->"))
+    }
+
     @Test fun assetSlugIsFilesystemSafe() {
         val slug = MarkdownPageStore.assetDirSlug("My Note / 1__ab12cd34")
         assertTrue(slug.matches(Regex("^[a-z0-9_-]+$")))

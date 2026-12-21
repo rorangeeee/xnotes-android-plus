@@ -4435,6 +4435,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun returnedToApp() {
         tabsOrNull?.foreground = true
         secondary?.returnedToApp()
+        if (pane == Pane.PRIMARY) {
+            autosaveScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                app.noteSyncManager.checkScheduledSyncs()
+            }
+        }
         val uri = state.document.path ?: return
         if (noteOpen && !canvasOpen && openIsPdf) com.xnotes.platform.PdfExports.hold(uri)
     }
@@ -10899,7 +10904,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             prev?.join()
             app.notePageExporter.export(batch)
             if (triggerVisionSync && app.noteSyncManager.isRecognitionEnabled(noteKey)) {
-                app.noteSyncManager.enqueueSync(noteKey)
+                app.noteSyncManager.onIncrementalExport(noteKey)
             }
         }
     }

@@ -55,12 +55,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -109,6 +112,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,6 +125,8 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.sync.GitPathResolver
+import com.xnotes.platform.NoteSyncConfig
 import com.xnotes.platform.PdfOpenError
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -274,9 +280,19 @@ private fun BackstageContent(
     val dismissDrawer = { animateClose = true; drawerOpen = false }
     val setRailed: (Boolean) -> Unit = { editor.showRail(it) }
 
+    var prefSection by remember { mutableStateOf<PreferencesSection?>(null) }
     val selectView: (BackstageView) -> Unit = { v ->
         if (v == BackstageView.HOME) createMode = CreateMode.NONE
+        if (v != BackstageView.PREFERENCES || view != BackstageView.PREFERENCES) {
+            prefSection = null
+        }
         onSelectView(v)
+        animateClose = false
+        drawerOpen = false
+    }
+    val openVisionGitPrefs: () -> Unit = {
+        prefSection = PreferencesSection.VISION_GIT
+        onSelectView(BackstageView.PREFERENCES)
         animateClose = false
         drawerOpen = false
     }
@@ -305,8 +321,11 @@ private fun BackstageContent(
         }
     }
     val colors = editor.colorNames.entries.sortedBy { it.value.lowercase() }.map { it.key to it.value }
-    val activeColor = if (view == BackstageView.HOME) explorerColor else null
-    val recentActive = view == BackstageView.HOME && explorerRecent
+    // Reflect an in-flight sidebar navigation immediately so switching Review -> Recent never flashes Home.
+    val effectiveColor = if (explorerNav != null) explorerNav?.color else explorerColor
+    val effectiveRecent = explorerNav?.recent ?: explorerRecent
+    val activeColor = if (view == BackstageView.HOME) effectiveColor else null
+    val recentActive = view == BackstageView.HOME && effectiveRecent
     val pins = if (prefs.sidebarPinned) editor.sidebarPins else emptyList()
     val activePin = if (view != BackstageView.HOME || explorerFolder == null || activeColor != null || recentActive) -1
     else pins.indexOfFirst { runCatching { editor.browseDocId(it.uri) }.getOrNull() == explorerFolder }
@@ -358,7 +377,11 @@ private fun BackstageContent(
         Box(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
             BackstageMain(
                 Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
+                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
+                onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
+                onOpenVisionGitPreferences = openVisionGitPrefs,
+                prefSection = prefSection,
+                onPrefSectionHandled = { prefSection = null },
             )
             AnimatedVisibility(
                 visible = drawerOpen,
@@ -396,7 +419,11 @@ private fun BackstageContent(
                     layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
                 },
                 editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
+                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
+                onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
+                onOpenVisionGitPreferences = openVisionGitPrefs,
+                prefSection = prefSection,
+                onPrefSectionHandled = { prefSection = null },
             )
             // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
             Layout(
@@ -567,6 +594,9 @@ private fun BackstageMain(
     onBackup: (Boolean) -> Unit,
     link: ExplorerLink,
     onOpenPreferences: () -> Unit,
+    onOpenVisionGitPreferences: () -> Unit = onOpenPreferences,
+    prefSection: PreferencesSection? = null,
+    onPrefSectionHandled: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     Column(modifier) {
@@ -595,8 +625,12 @@ private fun BackstageMain(
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = PANE_GUTTER, end = PANE_GUTTER, top = 4.dp, bottom = 12.dp)) {
             when (view) {
                 BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
-                BackstageView.REVIEW -> ReviewPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onOpenPreferences)
-                BackstageView.PREFERENCES -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup)
+                BackstageView.REVIEW -> ReviewPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onOpenVisionGitPreferences)
+                BackstageView.PREFERENCES -> PreferencesPane(
+                    editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup,
+                    initialSection = prefSection,
+                    onInitialSectionHandled = onPrefSectionHandled,
+                )
                 BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
                 BackstageView.ABOUT -> AboutPane()
             }
@@ -982,15 +1016,16 @@ private fun ExplorerSection(
     var previewing by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var opError by remember(root) { mutableStateOf<String?>(null) }
     var query by remember(root) { mutableStateOf("") }
-    // Set from the sidebar: the whole tree's items carrying this colour, shown in place of the folder.
-    var colorFilter by remember(root) { mutableStateOf<Rgba?>(null) }
+    // Seed directly from the pending sidebar target so Review -> Recent never paints Home for a frame.
+    var colorFilter by remember(root) { mutableStateOf(nav?.color) }
     var kindFilter by remember(root) { mutableStateOf<EntryKind?>(null) }
-    // Set from the sidebar: what was opened lately, from every folder, in place of the folder.
-    var showRecent by remember(root) { mutableStateOf(false) }
+    var showRecent by remember(root) { mutableStateOf(nav?.recent == true) }
     var includeSubfolders by remember(root) { mutableStateOf(true) }
     var timelineMonth by remember(root) { mutableStateOf<YearMonth?>(null) }
     var columnsPick by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var namingColor by remember(root) { mutableStateOf<Rgba?>(null) }
+    var editingSyncEntry by remember(root) { mutableStateOf<Pair<BrowseEntry, Boolean>?>(null) }
+    var batchGitEntries by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var metaTick by remember(root) { mutableIntStateOf(0) }
     fun clearUp() { selection.clear(); opError = null; columnsPick = null }
     // A sidebar pick either filters by a colour or replaces the path with a folder's chain from the root.
@@ -1019,6 +1054,7 @@ private fun ExplorerSection(
         selection.clear()
         columnsPick = null
         query = ""
+        link.onPlace(if (stack.isEmpty()) null else currentDocId, colorFilter, showRecent)
         link.onNavHandled()
     }
     LaunchedEffect(currentDocId, colorFilter, showRecent) { link.onPlace(if (stack.isEmpty()) null else currentDocId, colorFilter, showRecent) }
@@ -1313,6 +1349,30 @@ private fun ExplorerSection(
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
+                toggleVision = { e ->
+                    val key = entryNoteKey(e)
+                    val stem = com.xnotes.core.util.Paths.stem(e.name)
+                    val next = !editor.noteSyncManager.isRecognitionEnabled(key)
+                    editor.noteSyncManager.setNoteSyncFlags(key, stem, e.documentUri, recognitionEnabled = next)
+                    editor.say(context.getString(if (next) R.string.msg_vision_enabled else R.string.msg_vision_disabled, entryLabel(e)))
+                },
+                toggleGitSync = { e ->
+                    val key = entryNoteKey(e)
+                    val stem = com.xnotes.core.util.Paths.stem(e.name)
+                    val cur = editor.noteSyncManager.configFor(key)
+                    if (cur?.recognitionEnabled != true) {
+                        editor.say(context.getString(R.string.sync_git_requires_recognition))
+                    } else if (cur.gitEnabled) {
+                        editor.noteSyncManager.setNoteSyncFlags(key, stem, e.documentUri, gitEnabled = false)
+                        editor.say(context.getString(R.string.msg_git_sync_disabled, entryLabel(e)))
+                    } else if (cur.gitRepoUrl.isNotBlank()) {
+                        editor.noteSyncManager.setNoteSyncFlags(key, stem, e.documentUri, gitEnabled = true)
+                        editor.say(context.getString(R.string.msg_git_sync_enabled, entryLabel(e)))
+                    } else {
+                        editingSyncEntry = e to true
+                    }
+                },
+                openSyncSettings = { e -> editingSyncEntry = e to false },
             ),
         )
     }
@@ -1851,12 +1911,100 @@ private fun ExplorerSection(
                                     }
                                 }
                                 // Notes and PDFs merge: a canvas has no pages, a folder no one order.
-                                val notes = selection.filter { !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name).let { k -> k == com.xnotes.core.util.DocumentKind.NOTE || k == com.xnotes.core.util.DocumentKind.PDF } }
+                                val notes = selection.filter { isSyncableNoteEntry(it) }
                                 if (notes.size >= 2 && notes.size == selection.size) {
                                     MenuItem(stringResource(R.string.merge_ellipsis), XnotesIcons.layers, onClick = {
                                         moreOpen = false
                                         merging = notes.toList()
                                     })
+                                }
+                                if (notes.isNotEmpty()) {
+                                    @Suppress("UNUSED_VARIABLE") val syncVer = editor.noteSyncManager.syncVersion
+                                    val allVisionOn = notes.all { editor.noteSyncManager.isRecognitionEnabled(entryNoteKey(it)) }
+                                    val allGitOn = allVisionOn && notes.all { editor.noteSyncManager.isGitEnabled(entryNoteKey(it)) }
+                                    MenuDivider()
+                                    MenuItem(
+                                        stringResource(if (allVisionOn) R.string.menu_disable_vision else R.string.menu_enable_vision),
+                                        XnotesIcons.bookOpen,
+                                        onClick = {
+                                            moreOpen = false
+                                            val enable = !allVisionOn
+                                            notes.forEach { e ->
+                                                editor.noteSyncManager.setNoteSyncFlags(
+                                                    entryNoteKey(e),
+                                                    com.xnotes.core.util.Paths.stem(e.name),
+                                                    e.documentUri,
+                                                    recognitionEnabled = enable,
+                                                )
+                                            }
+                                            editor.say(
+                                                if (notes.size == 1) {
+                                                    context.getString(if (enable) R.string.msg_vision_enabled else R.string.msg_vision_disabled, entryLabel(notes.first()))
+                                                } else {
+                                                    context.getString(if (enable) R.string.msg_batch_vision_enabled else R.string.msg_batch_vision_disabled, notes.size)
+                                                },
+                                            )
+                                        },
+                                    )
+                                    MenuItem(
+                                        stringResource(if (allGitOn) R.string.menu_disable_git_sync else R.string.menu_enable_git_sync),
+                                        XnotesIcons.github,
+                                        enabled = allVisionOn,
+                                        onClick = {
+                                            moreOpen = false
+                                            if (allGitOn) {
+                                                notes.forEach { e ->
+                                                    editor.noteSyncManager.setNoteSyncFlags(
+                                                        entryNoteKey(e),
+                                                        com.xnotes.core.util.Paths.stem(e.name),
+                                                        e.documentUri,
+                                                        gitEnabled = false,
+                                                    )
+                                                }
+                                                editor.say(
+                                                    if (notes.size == 1) {
+                                                        context.getString(R.string.msg_git_sync_disabled, entryLabel(notes.first()))
+                                                    } else {
+                                                        context.getString(R.string.msg_batch_git_disabled, notes.size)
+                                                    },
+                                                )
+                                            } else {
+                                                val missingRepo = notes.any {
+                                                    editor.noteSyncManager.configFor(entryNoteKey(it))?.gitRepoUrl.isNullOrBlank()
+                                                }
+                                                if (missingRepo) {
+                                                    if (notes.size == 1) {
+                                                        editingSyncEntry = notes.first() to true
+                                                    } else {
+                                                        batchGitEntries = notes.toList()
+                                                    }
+                                                } else {
+                                                    notes.forEach { e ->
+                                                        editor.noteSyncManager.setNoteSyncFlags(
+                                                            entryNoteKey(e),
+                                                            com.xnotes.core.util.Paths.stem(e.name),
+                                                            e.documentUri,
+                                                            gitEnabled = true,
+                                                        )
+                                                    }
+                                                    editor.say(
+                                                        if (notes.size == 1) {
+                                                            context.getString(R.string.msg_git_sync_enabled, entryLabel(notes.first()))
+                                                        } else {
+                                                            context.getString(R.string.msg_batch_git_enabled, notes.size)
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                    if (notes.size == 1) {
+                                        MenuItem(
+                                            stringResource(R.string.menu_sync_settings),
+                                            XnotesIcons.settings,
+                                            onClick = { moreOpen = false; editingSyncEntry = notes.first() to false },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1875,6 +2023,53 @@ private fun ExplorerSection(
                 calls.exportPdfs(picked, name) { selection.clear() }
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+        )
+    }
+
+    editingSyncEntry?.let { (entry, preEnableGit) ->
+        val key = entryNoteKey(entry)
+        val stem = com.xnotes.core.util.Paths.stem(entry.name)
+        val syncManager = editor.noteSyncManager
+        @Suppress("UNUSED_VARIABLE") val syncVer = syncManager.syncVersion
+        val liveCfg = syncManager.configFor(key) ?: NoteSyncConfig(
+            noteKey = key,
+            docTitle = stem,
+            docUri = entry.documentUri,
+        )
+        val initialCfg = if (preEnableGit && liveCfg.recognitionEnabled) liveCfg.copy(gitEnabled = true) else liveCfg
+        val apiReady = prefs.visionApiUrl.isNotBlank() && prefs.visionApiKey.isNotBlank() && prefs.visionModelId.isNotBlank()
+        NoteSyncSettingsDialog(
+            initial = initialCfg,
+            globalPrefs = prefs,
+            apiReady = apiReady,
+            activeState = syncManager.activeStateOf(key),
+            onDismiss = { editingSyncEntry = null },
+            onSave = { syncManager.saveConfig(it) },
+            onRecognizeNow = { syncManager.enqueueSync(key, forceReRecognize = false) },
+            onReRecognizeAll = { syncManager.enqueueSync(key, forceReRecognize = true) },
+            onGitSync = { force -> syncManager.enqueueGitSync(key, force = force) },
+        )
+    }
+    batchGitEntries?.let { items ->
+        BatchGitSyncDialog(
+            count = items.size,
+            onDismiss = { batchGitEntries = null },
+            onConfirm = { repoUrl, targetDir, branch ->
+                batchGitEntries = null
+                items.forEach { e ->
+                    editor.noteSyncManager.setNoteSyncFlags(
+                        noteKey = entryNoteKey(e),
+                        docTitle = com.xnotes.core.util.Paths.stem(e.name),
+                        docUri = e.documentUri,
+                        recognitionEnabled = true,
+                        gitEnabled = true,
+                        gitRepoUrl = repoUrl,
+                        gitTargetDir = targetDir,
+                        gitBranch = branch,
+                    )
+                }
+                editor.say(context.getString(R.string.msg_batch_git_enabled, items.size))
+            },
         )
     }
 
@@ -2208,6 +2403,12 @@ private fun entryDate(entry: BrowseEntry): String =
 /** A colour-coded outline, deepened in the light theme like the accent (dark/oled keep it as stored). */
 private fun codeOutline(c: Rgba, isDark: Boolean): Rgba = if (isDark) c else ColorMath.darkenForLight(c)
 
+internal fun isSyncableNoteEntry(e: BrowseEntry): Boolean =
+    !e.isDir && DocumentKind.ofName(e.name).let { it == DocumentKind.NOTE || it == DocumentKind.PDF }
+
+internal fun entryNoteKey(e: BrowseEntry): String =
+    com.xnotes.core.history.NotePageSyncTracker.noteKey(com.xnotes.core.util.Paths.stem(e.name), e.documentUri)
+
 /** The per-entry overflow menu. Files get the extra Share/Save-a-copy/Export block (pass [onShare]); folders don't. */
 @Composable
 internal fun EntryMenu(
@@ -2231,6 +2432,12 @@ internal fun EntryMenu(
     onMoveTo: (() -> Unit)? = null,
     onPreview: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
+    showSyncActions: Boolean = false,
+    visionEnabled: Boolean = false,
+    onToggleVision: (() -> Unit)? = null,
+    gitSyncEnabled: Boolean = false,
+    onToggleGitSync: (() -> Unit)? = null,
+    onSyncSettings: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     // "Colour code" swaps the menu's contents for the swatch picker until a colour (or None) is chosen;
@@ -2262,8 +2469,96 @@ internal fun EntryMenu(
                 MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { onDismiss(); onExportPdf?.invoke() })
                 if (convertLabel != null) MenuItem(stringResource(convertLabel), XnotesIcons.exportDoc, onClick = { onDismiss(); onConvert?.invoke() })
             }
+            if (showSyncActions) {
+                MenuDivider()
+                MenuItem(
+                    stringResource(if (visionEnabled) R.string.menu_disable_vision else R.string.menu_enable_vision),
+                    XnotesIcons.bookOpen,
+                    onClick = { onDismiss(); onToggleVision?.invoke() },
+                )
+                MenuItem(
+                    stringResource(if (gitSyncEnabled) R.string.menu_disable_git_sync else R.string.menu_enable_git_sync),
+                    XnotesIcons.github,
+                    enabled = visionEnabled,
+                    onClick = { onDismiss(); onToggleGitSync?.invoke() },
+                )
+                MenuItem(
+                    stringResource(R.string.menu_sync_settings),
+                    XnotesIcons.settings,
+                    onClick = { onDismiss(); onSyncSettings?.invoke() },
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun BatchGitSyncDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (repoUrl: String, targetDir: String, branch: String) -> Unit,
+) {
+    var repoUrl by remember { mutableStateOf("") }
+    var targetDir by remember { mutableStateOf("~") }
+    var branch by remember { mutableStateOf("") }
+    val targetDirError = remember(targetDir) {
+        runCatching { GitPathResolver.resolveTargetDir(targetDir) }.exceptionOrNull()?.message
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.batch_git_dialog_title))
+                GitSyncGuideButton()
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.batch_git_dialog_desc, count), fontSize = 13.sp)
+                OutlinedTextField(
+                    value = repoUrl,
+                    onValueChange = { repoUrl = it },
+                    label = { Text(stringResource(R.string.sync_git_repo_url)) },
+                    placeholder = { Text(stringResource(R.string.sync_git_repo_url_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = targetDir,
+                    onValueChange = { targetDir = it },
+                    label = { Text(stringResource(R.string.sync_git_target_dir)) },
+                    isError = targetDirError != null,
+                    supportingText = targetDirError?.let { msg -> { Text(stringResource(R.string.sync_invalid_target_dir, msg)) } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = branch,
+                    onValueChange = { branch = it },
+                    label = { Text(stringResource(R.string.sync_git_branch)) },
+                    placeholder = { Text(stringResource(R.string.sync_git_branch_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = repoUrl.isNotBlank() && targetDirError == null,
+                onClick = { onConfirm(repoUrl.trim(), targetDir.trim().ifEmpty { "~" }, branch.trim()) },
+            ) {
+                Text(stringResource(R.string.batch_git_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 /** Slanted parallel lines that shade a colour-coded card without hiding what's on it. */
