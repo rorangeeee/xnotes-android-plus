@@ -41,6 +41,7 @@ import com.xnotes.core.history.MovePages
 import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Bookmark
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.Document
@@ -480,11 +481,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         }
 
     private fun activeCodeTheme(): com.xnotes.core.text.HighlightTheme = customCodeTheme
-        ?: if (resolvedAppearance(settings.prefs) != "light") {
-            com.xnotes.core.text.HighlightTheme.DARK
-        } else {
-            com.xnotes.core.text.HighlightTheme.LIGHT
-        }
+        ?: com.xnotes.core.text.HighlightTheme.LIGHT
 
     /** Derived spans per code paragraph, keyed by its revision (main thread only). */
     private val highlightCache = HashMap<Paragraph, Pair<Int, List<com.xnotes.core.text.HighlightSpan>>>()
@@ -625,11 +622,28 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     var activeColorIndex by mutableStateOf(0)
         private set
-    /** The swatches of the appearance in use; the other appearance's wait in [otherSwatches]. */
-    var toolbarColors by mutableStateOf(InkPalette.dark)
+    /** Unified canonical toolbar swatches (light-paper space; dark/OLED displays lightness-inverted). */
+    var toolbarColors by mutableStateOf(InkPalette.light)
         private set
-    private var otherSwatches = InkPalette.light
-    private var swatchesDark = true
+
+    /** True when the active page's rendered background is dark, so canonical ink displays inverted. */
+    var inkDisplaysDark by mutableStateOf(false)
+        private set
+
+    private var _exportDarkMode by mutableStateOf(false)
+
+    /** Selected background polarity for user-triggered PNG/PDF exports (false = Light, true = Dark). */
+    var exportDarkMode: Boolean
+        get() = app._exportDarkMode
+        set(value) { app._exportDarkMode = value }
+
+    override val hostDarkInk: Boolean get() = inkDisplaysDark
+    override val colorDropDarkInk: Boolean get() = inkDisplaysDark
+
+    private fun refreshInkDisplaysDark() {
+        val page = state.document.pages.getOrNull(state.currentPageIndex())
+        inkDisplaysDark = if (page != null) state.isDarkDisplay(page) else palette.isDark
+    }
     var toolbarColorCount by mutableStateOf(5)
         private set
     var toolbarLayout by mutableStateOf(ToolbarLayout.DEFAULT)
@@ -2274,7 +2288,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 }
                 val showFlow = only == null && local.w > 0.0 && local.h > 0.0
                 val items = itemsSnapshot(page).forExport().let { all -> if (only == null) all else all.filter { it in only } }
-                PageLayers.paint(items, { if (showFlow) state.paintFlow?.invoke(page, r, local) }) { it.paint(r) }
+                val inkR = state.inkRenderer(r, page)
+                PageLayers.paint(items, { if (showFlow) state.paintFlow?.invoke(page, inkR, local) }) { it.paint(inkR) }
             }
         }
         return surface.bitmap
@@ -2401,7 +2416,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** The open note's page background over [region] at [res]; [minLine] is the template's thinnest line in content px. */
-    private fun paintBackground(page: Page, renderer: Renderer, res: Double, region: Rect, minLine: Double = 0.0) {
+    private fun paintBackground(
+        page: Page,
+        renderer: Renderer,
+        res: Double,
+        region: Rect,
+        minLine: Double = 0.0,
+        filterOverride: com.xnotes.canvas.PdfPageFilter? = null,
+    ) {
         val src = pdfSource
         val pi = page.pdfKey
         val markups = page.markups
@@ -2421,7 +2443,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 // A point is dpi/72 content px, not a fit to the paper: older imports stored whole
                 // points, so their PDF runs past the paper by under a point, cropped as before.
                 val pxPerPt = res * state.document.dpi / 72.0
-                src.renderRegion(pi, pxPerPt, rx, ry, rw, rh, pdfPageFilter(), markups)?.let { bg ->
+                src.renderRegion(pi, pxPerPt, rx, ry, rw, rh, filterOverride ?: pdfPageFilter(), markups)?.let { bg ->
                     // Where those whole pixels lie: drawn there, two slices of a page meet with no seam.
                     val at = Rect(rx / res, ry / res, rw / res, rh / res)
                     if (banded) {
@@ -2914,6 +2936,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        dark: Boolean = false,
     ) {
         // A private PdfSource, not the live [pdfSource], which a note switch mid-export would
         // close. A plain note has no PDF and renders identically.
@@ -2921,8 +2944,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         try {
             com.xnotes.platform.PdfExporter.export(
                 appContext, state.document, src, out,
-                { exportPaper(state.document, it) },
-                { page, r -> paintExportRuling(state.document, page, r) },
+                { exportPaper(state.document, it, dark = dark) },
+                { page, r -> paintExportRuling(state.document, page, r, dark = dark) },
                 onProgress, isCancelled,
                 flow = flowExportHooks(state.document),
                 title = title,
@@ -2953,9 +2976,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     private fun applySettings() {
-        swatchesDark = resolvedAppearance(settings.prefs) != "light"
-        toolbarColors = settings.toolbarColors(swatchesDark)
-        otherSwatches = settings.toolbarColors(!swatchesDark)
+        toolbarColors = settings.toolbarColors
         toolbarColorCount = settings.toolbarColorCount
         toolbarLayout = settings.toolbarLayout
         canvasToolbarLayout = settings.canvasToolbarLayout
@@ -3020,7 +3041,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun applyPagePrefsToState(p: Preferences) {
         palette = buildPalette(p)
         com.xnotes.platform.AppNightMode.follow(appContext, p.uiAppearance)
-        useSwatchesFor(dark = resolvedAppearance(p) != "light")
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
         glassLook = com.xnotes.ui.glass.GlassLook.of(p)
@@ -3044,6 +3064,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         infiniteOrNull?.pad?.frontBuffering = !p.disableFrontBuffering
         state.pageColorOverride = if (p.defaultTemplate == "color") p.pageColor else null
         useViewDefaultsFor(dark = resolvedAppearance(p) != "light")
+        state.pdfInvertPercent = viewSettings.invert
+        refreshInkDisplaysDark()
         useThumbnailTheme()
         controller.fingerDraws = p.fingerDraws
         controller.zoomLockPan = p.zoomLockPan
@@ -3243,8 +3265,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             settings = settings.copy(
                 tools = tools,
                 shapeConfig = controller.shapeConfig,
-                toolbarColorsDark = if (swatchesDark) toolbarColors else otherSwatches,
-                toolbarColorsLight = if (swatchesDark) otherSwatches else toolbarColors,
+                toolbarColors = toolbarColors,
                 toolbarColorCount = toolbarColorCount,
                 activeColor = activeColorIndex,
                 lastTool = tool,
@@ -3366,6 +3387,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             else -> null
         }
         pageIndex = state.currentPageIndex()
+        refreshInkDisplaysDark()
         warmVisibleLinks(pageIndex)
         if (controller.isEditingText) editingField = controller.editingField()
         refreshTextBar()
@@ -3619,7 +3641,11 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             prev.colors != next.colors
         if (rulingChanged) {
             if (pages.size == 1) state.invalidateBackground(pages[0]) else state.invalidateAllBackgrounds()
-        } else {
+        }
+        if (prev.pageColor != next.pageColor) {
+            state.invalidateAllCaches()
+            refreshInkDisplaysDark()
+        } else if (!rulingChanged) {
             state.invalidatePaper()
         }
         state.document.dirty = true
@@ -3630,12 +3656,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     // --- export-time style resolution: resolved against the document being exported (which may be a
     //     closed note loaded by URI, or a page subset), not necessarily the open one ---
 
-    private fun exportPaper(doc: Document, page: Page): Rgba =
-        page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+    private fun lightExportPaper(): Rgba =
+        if (!palette.isDark) palette.paper else AdaptiveColor.LIGHT_EXPORT_PAPER
 
-    private fun paintExportRuling(doc: Document, page: Page, r: Renderer) {
+    private fun darkExportPaper(): Rgba =
+        if (palette.isDark) palette.paper else AdaptiveColor.DARK_EXPORT_PAPER
+
+    private fun exportPaper(doc: Document, page: Page, dark: Boolean = false): Rgba =
+        page.resolvedPageColor(doc, state.pageColorOverride) ?: if (dark) darkExportPaper() else lightExportPaper()
+
+    private fun paintExportRuling(doc: Document, page: Page, r: Renderer, dark: Boolean = false) {
         val cover = exportFootprint(doc, page)
-        paintPaperStrips(r, page.paperStrips(doc, exportPaper(doc, page)))
+        paintPaperStrips(r, page.paperStrips(doc, exportPaper(doc, page, dark)))
         TemplateLibrary.paint(r, doc, page, cover, cover)
     }
 
@@ -3877,13 +3909,31 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * the side-panel row scrolled out of view — bails out instead of burning CPU the scroll needs.
      * [lineFloor] is the template's thinnest line in output px.
      */
-    fun renderThumbnail(page: Page, widthPx: Int, active: () -> Boolean = { true }, forExport: Boolean = false, lineFloor: Double = 0.0): android.graphics.Bitmap? {
+    fun renderThumbnail(
+        page: Page,
+        widthPx: Int,
+        active: () -> Boolean = { true },
+        forExport: Boolean = false,
+        lineFloor: Double = 0.0,
+        darkOverride: Boolean? = null,
+    ): android.graphics.Bitmap? {
         val cover = state.footprint(page)
         val scale = widthPx / cover.w
         val w = widthPx.coerceAtLeast(1)
         val h = (cover.h * scale).toInt().coerceAtLeast(1)
         val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
-        val paper = state.paperColor(page)
+        val paper = if (darkOverride != null) exportPaper(state.document, page, dark = darkOverride) else state.paperColor(page)
+        val pdfInvert = when (darkOverride) {
+            null -> viewSettings.invert
+            true -> 95
+            false -> 0
+        }
+        val filterOverride = when (darkOverride) {
+            null -> null
+            true -> com.xnotes.canvas.PdfPageFilter.of(0, 95, 0, 0, keepImages = true)
+            false -> com.xnotes.canvas.PdfPageFilter.NONE
+        }
+        val darkInk = AdaptiveColor.isDarkPage(page.pdfPage != null, paper, pdfInvert)
         surface.fill(paper)
         val r = surface.renderer()
         r.scale(scale, scale)
@@ -3892,20 +3942,21 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         if (!active()) return null
         // Paints the PDF page too, not just the ruling.
         com.xnotes.platform.PdfSource.withPriority(com.xnotes.platform.PdfPriority.THUMBNAIL) {
-            paintBackground(page, r, scale, cover, lineFloor / scale)
+            paintBackground(page, r, scale, cover, lineFloor / scale, filterOverride)
         }
+        val inkR: Renderer = if (darkInk) com.xnotes.core.pal.DarkInkRenderer(r) else r
         val items = itemsSnapshot(page).let { if (forExport) it.forExport() else it }
         val under = PageLayers.underText(items)
-        for (i in 0 until under) items[i].paint(r)
-        state.paintFlow?.invoke(page, r, cover)
+        for (i in 0 until under) items[i].paint(inkR)
+        state.paintFlow?.invoke(page, inkR, cover)
         (r as? com.xnotes.platform.AndroidRenderer)?.let { ar ->
             ar.mathPace = com.xnotes.platform.MathRendering.Pace.STILL
-            state.paintMath?.invoke(page, ar, cover)
+            state.paintMath?.invoke(page, inkR, cover)
             if (ar.standIns > 0) thumbsAwaitMath = true
         }
         for (i in under until items.size) {
             if (!active()) return null
-            items[i].paint(r)
+            items[i].paint(inkR)
         }
         // Painting built this page's ribbons, and the grid renders pages nowhere near the viewport.
         // Register it so the frame loop's sweep reclaims them like any other off-band page.
@@ -4514,7 +4565,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      *  top (the square surface clips the overflow). Uses [itemsSnapshot] because the close-hook renders
      *  the live document off-thread, which a main-thread edit can mutate underneath it. [filter] and
      *  [rotation] are the note's own View settings resolved against the global defaults. */
-    private fun renderDocThumbnailSquare(doc: Document, sidePx: Int, filter: com.xnotes.canvas.PdfPageFilter, rotation: Int = 0): android.graphics.Bitmap? {
+    private fun renderDocThumbnailSquare(doc: Document, sidePx: Int, filter: com.xnotes.canvas.PdfPageFilter, rotation: Int = 0, pdfInvert: Int = 0): android.graphics.Bitmap? {
         val page = doc.pages.firstOrNull() ?: return null
         val side = sidePx.coerceAtLeast(1)
         val cover = exportFootprint(doc, page)
@@ -4522,9 +4573,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val shownW = if (turned) cover.h else cover.w
         val shownH = if (turned) cover.w else cover.h
         // An upright page shows its top across the whole tile.
-        if (!turned && shownW <= shownH) return paintDocPage(doc, 0, side, side, side.toDouble() / cover.w, rotation, filter)
+        if (!turned && shownW <= shownH) return paintDocPage(doc, 0, side, side, side.toDouble() / cover.w, rotation, filter, pdfInvert)
         // Otherwise the page as shown spans the tile's width: centred top to bottom when it's wider than tall.
-        val whole = renderDocPage(doc, 0, (side * shownH / shownW).roundToInt().coerceAtLeast(1), filter, rotation) ?: return null
+        val whole = renderDocPage(doc, 0, (side * shownH / shownW).roundToInt().coerceAtLeast(1), filter, rotation, pdfInvert) ?: return null
         val tile = com.xnotes.platform.AndroidRasterSurface.create(side, side)
         tile.fill(page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper)
         android.graphics.Canvas(tile.bitmap).drawBitmap(whole, 0f, if (shownW > shownH) (side - whole.height) / 2f else 0f, null)
@@ -4533,19 +4584,19 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** Page [index] whole, [heightPx] tall once turned by [rotation], at the page's own shape. */
-    private fun renderDocPage(doc: Document, index: Int, heightPx: Int, filter: com.xnotes.canvas.PdfPageFilter, rotation: Int = 0): android.graphics.Bitmap? {
+    private fun renderDocPage(doc: Document, index: Int, heightPx: Int, filter: com.xnotes.canvas.PdfPageFilter, rotation: Int = 0, pdfInvert: Int = 0): android.graphics.Bitmap? {
         val page = doc.pages.getOrNull(index) ?: return null
         val cover = exportFootprint(doc, page)
         val turned = rotation == 90 || rotation == 270
         val scale = heightPx.coerceAtLeast(1) / (if (turned) cover.w else cover.h)
         val w = (cover.w * scale).roundToInt().coerceAtLeast(1)
         val h = (cover.h * scale).roundToInt().coerceAtLeast(1)
-        return paintDocPage(doc, index, w, h, scale, rotation, filter)
+        return paintDocPage(doc, index, w, h, scale, rotation, filter, pdfInvert)
     }
 
     /** Page [index] painted from its top-left corner at [scale] onto a [w]×[h] surface, then turned by [rotation]. */
     private fun paintDocPage(
-        doc: Document, index: Int, w: Int, h: Int, scale: Double, rotation: Int, filter: com.xnotes.canvas.PdfPageFilter,
+        doc: Document, index: Int, w: Int, h: Int, scale: Double, rotation: Int, filter: com.xnotes.canvas.PdfPageFilter, pdfInvert: Int = 0,
     ): android.graphics.Bitmap? {
         val page = doc.pages.getOrNull(index) ?: return null
         val cover = exportFootprint(doc, page)
@@ -4579,16 +4630,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 }
             }
         }
-        if (page.pdfPage == null) MarkupPainter.paint(r, page.markups, doc.dpi / 72.0)
+        val darkInk = AdaptiveColor.isDarkPage(page.pdfPage != null, paper, pdfInvert)
+        val inkR: Renderer = if (darkInk) com.xnotes.core.pal.DarkInkRenderer(r) else r
+        if (page.pdfPage == null) MarkupPainter.paint(inkR, page.markups, doc.dpi / 72.0)
         // A closed note's flow is laid out locally (the published snapshot serves the open note only),
         // and only as far as this page, so a tile never sets the formulas further on.
         PageLayers.paint(itemsSnapshot(page), {
             if (!doc.flow.isEmpty) {
                 val frame = themedFlowLayout(doc.flow)
                     .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
-                FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height))
+                FlowPainter.paintPage(inkR, frame, index, Rect(0.0, 0.0, page.width, page.height))
             }
-        }) { it.paint(r) }
+        }) { it.paint(inkR) }
         val bmp = surface.bitmap
         if (rotation == 0) return bmp
         val m = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
@@ -4615,7 +4668,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val w = wPx.coerceAtLeast(1)
         val h = hPx.coerceAtLeast(1)
         val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
-        surface.fill(doc.background.paperColor ?: state.palette.paper)
+        val paper = doc.background.paperColor ?: state.palette.paper
+        surface.fill(paper)
         val bounds = doc.contentBounds()
         if (bounds != null && bounds.w > 0.0 && bounds.h > 0.0) {
             val r = surface.renderer()
@@ -4628,7 +4682,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             )
             r.scale(scale, scale)
             r.translate(-bounds.left, -bounds.top)
-            for (item in doc.items.toList()) item.paint(r)
+            val inkR: Renderer = if (AdaptiveColor.isDarkPaper(paper)) com.xnotes.core.pal.DarkInkRenderer(r) else r
+            for (item in doc.items.toList()) item.paint(inkR)
         }
         return surface.bitmap
     }
@@ -4718,7 +4773,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 if (key != uri) countPages(uri, doc, modified)
                 try {
                     val vs = viewSettingsFor(uri)
-                    renderDocThumbnailSquare(doc, tilePx, pdfPageFilterFor(vs), vs.rotation)?.also { thumbCache.store(key, it, generation) } ?: return@withContext null
+                    renderDocThumbnailSquare(doc, tilePx, pdfPageFilterFor(vs), vs.rotation, vs.invert)?.also { thumbCache.store(key, it, generation) } ?: return@withContext null
                 } finally {
                     doc.pdfFile?.delete() // transient doc loaded just for a thumbnail; drop its extracts
                     deleteImageTemps(doc)
@@ -4792,7 +4847,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                     val doc = runCatching { readStoredNote(uri, name) }.getOrNull() ?: return@withContext null
                     try {
                         val vs = viewSettingsFor(uri)
-                        renderDocPage(doc, 0, pageThumbPx, pdfPageFilterFor(vs), vs.rotation)
+                        renderDocPage(doc, 0, pageThumbPx, pdfPageFilterFor(vs), vs.rotation, vs.invert)
                     } finally {
                         doc.pdfFile?.delete()
                         deleteImageTemps(doc)
@@ -4815,7 +4870,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 val filter = pdfPageFilterFor(vs)
                 (0 until minOf(max, doc.pages.size)).mapNotNull { i ->
                     if (!isActive || !isCurrentThumbnail(generation)) return@withContext emptyList()
-                    runCatching { renderDocPage(doc, i, heightPx, filter, vs.rotation) }.getOrNull()?.asImageBitmap()
+                    runCatching { renderDocPage(doc, i, heightPx, filter, vs.rotation, vs.invert) }.getOrNull()?.asImageBitmap()
                 }.takeIf { isActive && isCurrentThumbnail(generation) } ?: emptyList()
             } finally {
                 doc.pdfFile?.delete()
@@ -4863,9 +4918,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // The closing note's own filter + rotation, captured before any swap.
         val filter = pdfPageFilter()
         val rotation = viewSettings.rotation
+        val invert = viewSettings.invert
         withContext(thumbDispatcher) {
             if (state.document !== doc) return@withContext // a new note was opened; don't cache stale pixels
-            val bmp = runCatching { renderDocThumbnailSquare(doc, tilePx, filter, rotation) }.getOrNull() ?: return@withContext
+            val bmp = runCatching { renderDocThumbnailSquare(doc, tilePx, filter, rotation, invert) }.getOrNull() ?: return@withContext
             thumbCache.store(key, bmp, generation)
             // The whole-page tile is drawn again the next time it's shown.
             synchronized(noteThumbs) { noteThumbs.remove(pageThumbKey(key)) }
@@ -6859,11 +6915,18 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             pdfThumbTick++
             currentUri?.let { invalidateThumb(it) }
         }
+        state.pdfInvertPercent = new.invert
+        val invertFlipped = (prev.invert >= 50) != (new.invert >= 50)
         val filterChanged = prev.contrast != new.contrast || prev.invert != new.invert ||
             prev.brightness != new.brightness || prev.sepia != new.sepia ||
             prev.multiply != new.multiply || prev.screen != new.screen ||
             prev.keepImages != new.keepImages
-        if (filterChanged) {
+        if (invertFlipped) {
+            state.invalidateAllCaches()
+            refreshInkDisplaysDark()
+            if (evictPdfPageThumbnails()) pdfThumbTick++
+            currentUri?.let { invalidateThumb(it) }
+        } else if (filterChanged) {
             state.invalidateAllBackgrounds()
             if (evictPdfPageThumbnails()) pdfThumbTick++
             currentUri?.let { invalidateThumb(it) } // the recents tile re-renders with the new filter
@@ -7618,11 +7681,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        dark: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         val title = com.xnotes.core.util.Paths.stem(name)
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) {
-            exportCanvasFileToPdf(srcUri, out, onProgress, isCancelled, title)
+            exportCanvasFileToPdf(srcUri, out, onProgress, isCancelled, title, dark = dark)
             return
         }
         // A PDF nothing has been written on is its own export.
@@ -7637,8 +7701,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         try {
             com.xnotes.platform.PdfExporter.export(
                 appContext, doc, src, out,
-                { exportPaper(doc, it) },
-                { page, r -> paintExportRuling(doc, page, r) },
+                { exportPaper(doc, it, dark = dark) },
+                { page, r -> paintExportRuling(doc, page, r, dark = dark) },
                 onProgress, isCancelled,
                 flow = flowExportHooks(doc),
                 title = title.ifEmpty { doc.title },
@@ -7653,8 +7717,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /**
      * The canvas half of [exportFileToPdf]: one page cut to the drawing. The paper is the canvas's own
-     * colour where it set one, else the theme's, which is what the explorer tile and the live canvas
-     * both show.
+     * colour where it set one, else the requested light or dark export paper.
      */
     private fun exportCanvasFileToPdf(
         srcUri: String,
@@ -7662,13 +7725,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
         title: String,
+        dark: Boolean = false,
     ) {
         val doc = appContext.contentResolver.openInputStream(android.net.Uri.parse(srcUri))
             ?.use { canvasCodec.read(it, imageDir) } ?: return
         try {
             com.xnotes.platform.CanvasPdfExporter.export(
                 appContext, doc, out,
-                doc.background.paperColor ?: state.palette.paper,
+                doc.background.paperColor ?: if (dark) darkExportPaper() else lightExportPaper(),
                 onProgress, isCancelled,
                 title = title.ifEmpty { doc.title },
             )
@@ -7681,7 +7745,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * Exports explorer picks under [treeUri] as PDFs into [dest], a file the user just created: a [lonePdf] as itself, else a
      * zip of every document the picks hold. A cancel, from the dialog or the caller's scope going away, discards [dest].
      */
-    suspend fun exportPdfsAsync(treeUri: String, picked: List<BrowseEntry>, dest: String): com.xnotes.platform.PdfBatch.Result {
+    suspend fun exportPdfsAsync(treeUri: String, picked: List<BrowseEntry>, dest: String, dark: Boolean = false): com.xnotes.platform.PdfBatch.Result {
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
         batchCancel = cancel
         batchExport = lonePdf(picked)?.let { com.xnotes.platform.PdfBatch.Progress(0, 1, it.name, 0, 0) }
@@ -7692,7 +7756,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                     val job = coroutineContext[kotlinx.coroutines.Job]
                     val stop = { cancel.get() || job?.isActive == false }
                     // Under the flag's lock, so a tick racing the dialog's Cancel can't bring the dialog back.
-                    val batch = com.xnotes.platform.PdfBatch(batchDir, ::exportFileToPdf, stop) { p -> synchronized(cancel) { if (!cancel.get()) batchExport = p } }
+                    val batch = com.xnotes.platform.PdfBatch(batchDir, { u, o, p, c -> exportFileToPdf(u, o, p, c, dark = dark) }, stop) { p -> synchronized(cancel) { if (!cancel.get()) batchExport = p } }
                     val target = exportDestination(dest)
                     val lone = lonePdf(picked)
                     if (lone != null) {
@@ -7825,15 +7889,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** Switch to the single previous tool; no-op on a fresh launch with no previous tool. */
     private fun toggleToPreviousTool() {
         controller.previousTool?.let { selectTool(it) }
-    }
-
-    /** Show the light or the dark appearance's swatches; the armed slot stays, so the ink becomes its partner. */
-    private fun useSwatchesFor(dark: Boolean) {
-        if (dark == swatchesDark) return
-        otherSwatches = toolbarColors.also { toolbarColors = otherSwatches }
-        swatchesDark = dark
-        controller.inkColor = toolbarInk()
-        infiniteOrNull?.adoptSwatches(toolbarColors)
     }
 
     /** The colour selected on the toolbar, which typed and pasted ==text== highlights in. */
@@ -8848,6 +8903,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        dark: Boolean = false,
     ) {
         val pages = indices.distinct().sorted().mapNotNull { pageAt(it) }
         if (pages.isEmpty()) return
@@ -8862,8 +8918,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         try {
             com.xnotes.platform.PdfExporter.export(
                 appContext, sub, src, out,
-                { exportPaper(sub, it) },
-                { page, r -> paintExportRuling(sub, page, r) },
+                { exportPaper(sub, it, dark = dark) },
+                { page, r -> paintExportRuling(sub, page, r, dark = dark) },
                 onProgress, isCancelled,
                 // The subset shares the open note's page objects, so its flow lines map through.
                 flow = flowExportHooks(state.document),
@@ -8876,9 +8932,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** PNG bytes for page [index], rendered at full page resolution (paper + background + items), or null. */
-    fun pageImagePng(index: Int): ByteArray? {
+    fun pageImagePng(index: Int, dark: Boolean = false): ByteArray? {
         val page = pageAt(index) ?: return null
-        val bmp = renderThumbnail(page, state.outerW(page).toInt().coerceAtLeast(1), forExport = true) ?: return null
+        val bmp = renderThumbnail(page, state.outerW(page).toInt().coerceAtLeast(1), forExport = true, darkOverride = dark) ?: return null
         return java.io.ByteArrayOutputStream().use { out ->
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()
@@ -9183,8 +9239,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
      * The flow's base text colour for the active paper: the near-white default on
      * dark/OLED paper, a near-black on light paper (where near-white would vanish).
      */
-    private fun defaultTextColor(): Rgba =
-        if (palette.isDark) com.xnotes.core.text.TextFlow.DEFAULT_COLOR else Rgba(28, 28, 28, 255)
+    private fun defaultTextColor(): Rgba = AdaptiveColor.LIGHT_DEFAULT_TEXT
 
     /** The effective base text colour: the flow's explicit default, else the theme auto colour. */
     fun flowDefaultColor(): Rgba = barFlow().defaultColor ?: defaultTextColor()
@@ -9685,7 +9740,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     /** A table's Auto rule colour: a grey, lighter on dark paper and darker on light paper. */
-    fun tableRuleColor(): Rgba = if (palette.isDark) Rgba(140, 140, 140) else Rgba(100, 100, 100)
+    fun tableRuleColor(): Rgba = AdaptiveColor.LIGHT_TABLE_RULE
 
     /** The table the caret or selection start sits in, or null. */
     fun flowCaretTable(): FlowTable? = flowCaretParagraph()?.table
@@ -10870,7 +10925,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val delta = app.notePageTracker.collectAndAdvance(doc, textMeasurer, pf?.frame) ?: return
         val tasks = delta.changedPages.mapNotNull { snap ->
             val page = doc.pages.getOrNull(snap.pageIndex) ?: return@mapNotNull null
-            val paper = state.paperColor(page)
+            val rawPaper = page.resolvedPageColor(doc, state.pageColorOverride)
+            val paper = if (rawPaper != null && !AdaptiveColor.isDarkPaper(rawPaper)) rawPaper else lightExportPaper()
             val cover = exportFootprint(doc, page)
             val strips = page.paperStrips(doc, paper)
             val flowIdx = if (snap.hasFlow && pf != null) (pf.indexOf[page] ?: snap.pageIndex) else null
@@ -10892,7 +10948,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             docUri = doc.path,
             dpi = doc.dpi,
             pdfFile = doc.pdfFile,
-            pdfFilter = pdfPageFilter(),
+            pdfFilter = com.xnotes.canvas.PdfPageFilter.NONE,
             pageCount = delta.pageCount,
             allPageHashes = delta.allPageHashes,
             changedPages = tasks,

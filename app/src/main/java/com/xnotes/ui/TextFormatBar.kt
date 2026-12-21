@@ -346,7 +346,9 @@ private fun BarDivider() {
 private fun FontColorButton(editor: Editor, current: Rgba?) {
     val palette = LocalPalette.current
     var open by remember { mutableStateOf(false) }
+    val dark = editor.inkDisplaysDark
     val shown = current ?: editor.flowDefaultColor()
+    val displayShown = com.xnotes.core.model.AdaptiveColor.forDisplay(shown, dark)
     Box {
         Tooltip(stringResource(R.string.text_colour)) {
             Box(
@@ -365,7 +367,7 @@ private fun FontColorButton(editor: Editor, current: Rgba?) {
                             .width(16.dp)
                             .height(3.dp)
                             .clip(RoundedCornerShape(1.5.dp))
-                            .background(shown.toComposeColor()),
+                            .background(displayShown.toComposeColor()),
                     )
                 }
             }
@@ -376,6 +378,7 @@ private fun FontColorButton(editor: Editor, current: Rgba?) {
                 recents = editor.recentColors,
                 onDismiss = { open = false },
                 onPick = { editor.flowSetCharColor(it); open = false },
+                darkInk = dark,
             )
         }
     }
@@ -385,6 +388,8 @@ private fun FontColorButton(editor: Editor, current: Rgba?) {
 @Composable
 private fun HighlightButton(editor: Editor, current: Rgba?) {
     val palette = LocalPalette.current
+    val dark = editor.inkDisplaysDark
+    val displayCurrent = current?.let { com.xnotes.core.model.AdaptiveColor.forDisplay(it, dark) }
     var open by remember { mutableStateOf(false) }
     Box {
         Tooltip(stringResource(if (current != null) R.string.remove_highlight else R.string.markup_highlight)) {
@@ -399,7 +404,7 @@ private fun HighlightButton(editor: Editor, current: Rgba?) {
                     Modifier
                         .size(26.dp)
                         .clip(MaterialTheme.shapes.small)
-                        .background((current ?: palette.panel).toComposeColor())
+                        .background((displayCurrent ?: palette.panel).toComposeColor())
                         .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -407,7 +412,7 @@ private fun HighlightButton(editor: Editor, current: Rgba?) {
                         "A",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (current != null) swatchInk(current) else palette.textDim.toComposeColor(),
+                        color = if (displayCurrent != null) swatchInk(displayCurrent) else palette.textDim.toComposeColor(),
                     )
                 }
             }
@@ -418,6 +423,7 @@ private fun HighlightButton(editor: Editor, current: Rgba?) {
                 recents = editor.recentColors,
                 onDismiss = { open = false },
                 onPick = { editor.flowSetCharHighlight(it); open = false },
+                darkInk = dark,
             )
         }
     }

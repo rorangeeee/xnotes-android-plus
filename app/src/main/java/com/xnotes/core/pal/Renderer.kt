@@ -83,6 +83,12 @@ sealed class Mark {
  * points the way ink and shapes are.
  */
 interface Renderer {
+    /** True when this renderer inverts canonical light-paper ink colors for dark paper display. */
+    val darkInk: Boolean get() = false
+
+    /** Unwrap any color-transforming wrapper to access the underlying platform renderer directly. */
+    fun raw(): Renderer = this
+
     // --- transform / clip stack ---
     fun save()
     fun restore()

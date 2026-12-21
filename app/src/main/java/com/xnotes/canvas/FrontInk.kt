@@ -146,17 +146,18 @@ class FrontInk(
         if (!decided) decide(stroke, pageIndex)
         if (!live) return
 
+        val dark = state.document.pages.getOrNull(pageIndex)?.let { state.isDarkDisplay(it) } ?: false
         val settled = ribbon.settledCount
         if (settled - meshed >= runPoints) {
             val from = (meshed - 1).coerceAtLeast(0)
-            ItemMesher.meshRun(stroke, ribbon, from, settled - from, arc)?.let { pad.appendRun(listOf(it)) }
+            ItemMesher.meshRun(stroke, ribbon, from, settled - from, arc, darkInk = dark)?.let { pad.appendRun(listOf(it)) }
             for (k in from + 1 until settled) {
                 arc += hypot(ribbon.cx(k) - ribbon.cx(k - 1), ribbon.cy(k) - ribbon.cy(k - 1))
             }
             meshed = settled
         }
         val tailFrom = (meshed - 1).coerceAtLeast(0)
-        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, arc)
+        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, arc, darkInk = dark)
         tailPart = tail
         pad.setTail(if (tail == null) emptyList() else listOf(tail))
     }

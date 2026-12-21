@@ -632,6 +632,8 @@
     <string name="save_copy_ellipsis">Save a copy…</string>
     <string name="export_pdf">Export to PDF</string>
     <string name="export_pdf_action">Export PDF</string>
+    <string name="export_background">Export background</string>
+    <string name="export_action">Export</string>
     <string name="sort_descending">Descending</string>
     <string name="sort_ascending">Ascending</string>
     <string name="folder">Folder</string>

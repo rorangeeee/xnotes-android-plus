@@ -15,6 +15,9 @@ interface SwatchHost {
     val hostToolbarColorCount: Int
     val hostRecentColors: List<Rgba>
 
+    /** True when the active page/canvas renders canonical light-paper ink inverted for dark paper. */
+    val hostDarkInk: Boolean get() = false
+
     /** Recolour swatch [index] everywhere without arming it, live while a picker is open; the ink follows if it is the active one. */
     fun recolorSwatch(index: Int, color: Rgba)
 

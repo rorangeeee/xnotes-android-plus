@@ -426,6 +426,8 @@
     <string name="save_copy_ellipsis">保存副本…</string>
     <string name="export_pdf">导出为 PDF</string>
     <string name="export_pdf_action">导出 PDF</string>
+    <string name="export_background">导出背景</string>
+    <string name="export_action">导出</string>
     <string name="sort_descending">降序</string>
     <string name="sort_ascending">升序</string>
     <string name="folder">文件夹</string>

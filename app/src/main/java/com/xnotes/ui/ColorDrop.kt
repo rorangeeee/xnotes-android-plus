@@ -37,7 +37,9 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.DrawStyle
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.deepCopy
 import com.xnotes.core.pal.Renderer
@@ -81,6 +83,9 @@ sealed interface DropPreview {
 interface ColorDropHost {
     /** The drag in flight, or null. */
     val colorDrag: ColorDrag?
+
+    /** True when the active page/canvas renders canonical light-paper ink inverted for dark paper. */
+    val colorDropDarkInk: Boolean get() = false
 
     fun beginColorDrag(color: Rgba, window: Offset)
     fun moveColorDrag(window: Offset)
@@ -284,6 +289,8 @@ internal class ColorDropper(private val surface: DropSurface) {
 @Composable
 fun ColorDropOverlay(host: ColorDropHost) {
     val drag = host.colorDrag ?: return
+    val dark = host.colorDropDarkInk
+    val shown = AdaptiveColor.forDisplay(drag.color, dark)
     val ring = LocalPalette.current.text
     val origin = remember { arrayOf(Offset.Zero) }
     val tint = remember { Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) }
@@ -297,9 +304,9 @@ fun ColorDropOverlay(host: ColorDropHost) {
                     r.translate(canvas.left.toDouble(), canvas.top.toDouble())
                     host.enterDropFrame(r, p.frame)
                     when (p) {
-                        is DropPreview.Line -> p.item.paint(r)
+                        is DropPreview.Line -> p.item.paint(if (dark) DarkInkRenderer(r) else r)
                         is DropPreview.Area -> {
-                            tint.color = drag.color.withAlpha(PREVIEW_ALPHA).toArgb()
+                            tint.color = shown.withAlpha(PREVIEW_ALPHA).toArgb()
                             val d = p.rect
                             c.nativeCanvas.drawBitmap(p.mask, null, RectF(d.left.toFloat(), d.top.toFloat(), d.right.toFloat(), d.bottom.toFloat()), tint)
                         }
@@ -312,7 +319,7 @@ fun ColorDropOverlay(host: ColorDropHost) {
         if (at.isSpecified) {
             val local = at - origin[0]
             val radius = DISC_RADIUS.dp.toPx()
-            drawCircle(drag.color.toComposeColor(), radius, local)
+            drawCircle(shown.toComposeColor(), radius, local)
             drawCircle(ring.toComposeColor(), radius, local, style = RingStroke(1.5.dp.toPx()))
         }
     }

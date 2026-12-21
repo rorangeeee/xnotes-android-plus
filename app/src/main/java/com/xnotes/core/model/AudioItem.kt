@@ -38,7 +38,7 @@ class AudioItem(
     @Volatile
     var playing: Boolean = false
 
-    override fun paint(r: Renderer) = AudioPill.paint(r, this, AudioLook.current)
+    override fun paint(r: Renderer) = AudioPill.paint(r.raw(), this, AudioLook.current)
 
     override fun bounds(): Rect = rect
 

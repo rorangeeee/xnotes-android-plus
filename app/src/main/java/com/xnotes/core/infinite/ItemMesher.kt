@@ -3,6 +3,7 @@ package com.xnotes.core.infinite
 import com.xnotes.core.audio.AudioPill
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.AudioItem
 import com.xnotes.core.model.AudioLook
 import com.xnotes.core.model.CanvasItem
@@ -106,19 +107,25 @@ class MeshedItem(
  */
 object ItemMesher {
 
-    fun mesh(item: CanvasItem, tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE): MeshedItem? =
+    fun mesh(
+        item: CanvasItem,
+        tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE,
+        darkInk: Boolean = false,
+    ): MeshedItem? =
         when (item) {
-            is Stroke -> meshStroke(item, tolerance)
-            is ShapeItem -> meshShape(item, tolerance)
-            is ConnectorItem -> meshConnector(item, tolerance)
+            is Stroke -> meshStroke(item, tolerance, darkInk)
+            is ShapeItem -> meshShape(item, tolerance, darkInk)
+            is ConnectorItem -> meshConnector(item, tolerance, darkInk)
             is AudioItem -> meshAudio(item, tolerance)
-            is TapeItem -> meshTape(item, tolerance)
+            is TapeItem -> meshTape(item, tolerance, darkInk)
             else -> null // images carry a texture rather than a colour, and take their own path
         }
 
     /** Tape as its body and the pattern printed on it, or, peeled, as the dashed edge of where it lies. All opaque. */
-    private fun meshTape(item: TapeItem, tolerance: Double): MeshedItem? {
+    private fun meshTape(item: TapeItem, tolerance: Double, darkInk: Boolean): MeshedItem? {
         val s = item.shape
+        val coverColor = AdaptiveColor.forDisplay(item.coverColor, darkInk)
+        val printColor = AdaptiveColor.forDisplay(item.printColor, darkInk)
         val parts = ArrayList<MeshPart>(2)
         if (item.peeled) {
             val b = MeshBuilder()
@@ -127,16 +134,16 @@ object ItemMesher {
                     b.polylineRibbon(run, TapeGeometry.OUTLINE_WIDTH / 2.0, false, tolerance)
                 }
             }
-            if (!b.isEmpty) parts.add(MeshPart(b.build(), item.coverColor, InkPass.OPAQUE))
+            if (!b.isEmpty) parts.add(MeshPart(b.build(), coverColor, InkPass.OPAQUE))
             return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds(), TapeGeometry.OUTLINE_WIDTH / 2.0)
         }
         val body = MeshBuilder()
         for (piece in s.body) body.polygon(piece)
-        if (!body.isEmpty) parts.add(MeshPart(body.build(), item.coverColor, InkPass.OPAQUE, covers = true))
+        if (!body.isEmpty) parts.add(MeshPart(body.build(), coverColor, InkPass.OPAQUE, covers = true))
         if (item.pattern != TapePattern.SOLID) {
             val print = MeshBuilder()
             for (mark in s.pattern(item.pattern)) print.polygon(mark)
-            if (!print.isEmpty) parts.add(MeshPart(print.build(), item.printColor, InkPass.OPAQUE))
+            if (!print.isEmpty) parts.add(MeshPart(print.build(), printColor, InkPass.OPAQUE))
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
     }
@@ -169,15 +176,16 @@ object ItemMesher {
         return MeshedItem(parts, item.paintBounds())
     }
 
-    private fun meshStroke(stroke: Stroke, tolerance: Double): MeshedItem? {
+    private fun meshStroke(stroke: Stroke, tolerance: Double, darkInk: Boolean): MeshedItem? {
         if (stroke.isEmpty) return null
-        if (stroke.tool == Tool.DASHED) return meshDashed(stroke, tolerance)
+        if (stroke.tool == Tool.DASHED) return meshDashed(stroke, tolerance, darkInk)
         val mesh = MeshClip.clip(StrokeTessellator.tessellate(stroke.geometry(), tolerance), stroke.cuts)
         if (mesh.isEmpty) return null
         if (stroke.config.neon && stroke.tool != Tool.HIGHLIGHTER) {
-            return neonStroke(stroke, mesh, tolerance)
+            return neonStroke(stroke, mesh, tolerance, darkInk)
         }
-        val part = MeshPart(mesh, stroke.renderColor, passFor(stroke))
+        val color = AdaptiveColor.forDisplay(stroke.renderColor, darkInk)
+        val part = MeshPart(mesh, color, passFor(stroke, darkInk))
         return MeshedItem(listOf(part), stroke.paintBounds(), narrowestHalfWidth(stroke))
     }
 
@@ -198,6 +206,7 @@ object ItemMesher {
         count: Int,
         dashPhase: Double,
         tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE,
+        darkInk: Boolean = false,
     ): MeshPart? {
         if (count <= 0) return null
         val mesh = if (stroke.tool == Tool.DASHED) {
@@ -210,7 +219,8 @@ object ItemMesher {
             StrokeTessellator.tessellate(ribbon, from, count, tolerance)
         }
         if (mesh.isEmpty) return null
-        return MeshPart(mesh, stroke.renderColor, passFor(stroke))
+        val color = AdaptiveColor.forDisplay(stroke.renderColor, darkInk)
+        return MeshPart(mesh, color, passFor(stroke, darkInk))
     }
 
     /**
@@ -218,7 +228,7 @@ object ItemMesher {
      * ribbon, and that beats neon in [Stroke]'s own painter, so it does here too. The full ribbon is
      * still what bounds and hit-tests the stroke, so it stays selectable through the gaps.
      */
-    private fun meshDashed(stroke: Stroke, tolerance: Double): MeshedItem? {
+    private fun meshDashed(stroke: Stroke, tolerance: Double, darkInk: Boolean): MeshedItem? {
         val half = stroke.config.baseWidth / 2.0
         val mesh = MeshClip.clip(
             StrokeTessellator.tessellateDashed(
@@ -231,7 +241,8 @@ object ItemMesher {
             stroke.cuts,
         )
         if (mesh.isEmpty) return null
-        return MeshedItem(listOf(MeshPart(mesh, stroke.renderColor, passFor(stroke))), stroke.bounds(), half)
+        val color = AdaptiveColor.forDisplay(stroke.renderColor, darkInk)
+        return MeshedItem(listOf(MeshPart(mesh, color, passFor(stroke, darkInk))), stroke.bounds(), half)
     }
 
     /**
@@ -239,9 +250,9 @@ object ItemMesher {
      * lifted toward white so it reads as lit, and a solid white core down the middle. The layout and
      * every constant come from [Stroke]'s own painter, so the two renderers glow alike.
      */
-    private fun neonStroke(stroke: Stroke, ribbon: MeshData, tolerance: Double): MeshedItem {
+    private fun neonStroke(stroke: Stroke, ribbon: MeshData, tolerance: Double, darkInk: Boolean): MeshedItem {
         val strength = stroke.config.neonStrength.coerceIn(0.0, 1.0)
-        val body = stroke.renderColor.withAlpha(255)
+        val body = AdaptiveColor.forDisplay(stroke.renderColor, darkInk).withAlpha(255)
         val wideRadius = stroke.neonGlowRadius()
         val tightRadius = (
             stroke.config.baseWidth *
@@ -275,24 +286,44 @@ object ItemMesher {
         return if (min == Double.MAX_VALUE) 0.0 else min
     }
 
-    private fun meshShape(shape: ShapeItem, tolerance: Double): MeshedItem? {
-        val parts = ShapeTessellator.tessellate(shape, tolerance) + listOfNotNull(ShapeTessellator.labelPart(shape))
-        if (parts.isEmpty()) return null
+    private fun invertPart(part: MeshPart): MeshPart = MeshPart(
+        mesh = part.mesh,
+        color = AdaptiveColor.invertLightness(part.color),
+        pass = part.pass,
+        glow = part.glow?.let { g ->
+            GlowSpec(
+                wideRadius = g.wideRadius,
+                wideAlpha = g.wideAlpha,
+                tightRadius = g.tightRadius,
+                tightAlpha = g.tightAlpha,
+                bodyColor = AdaptiveColor.invertLightness(g.bodyColor),
+                coreColor = g.coreColor,
+                coreScale = g.coreScale,
+            )
+        },
+        covers = part.covers,
+    )
+
+    private fun meshShape(shape: ShapeItem, tolerance: Double, darkInk: Boolean): MeshedItem? {
+        val raw = ShapeTessellator.tessellate(shape, tolerance) + listOfNotNull(ShapeTessellator.labelPart(shape))
+        if (raw.isEmpty()) return null
+        val parts = if (darkInk) raw.map(::invertPart) else raw
         // Drawn text has no line to fade when it thins out on screen.
         val half = if (shape.shape == com.xnotes.core.shapes.ShapeKind.GLYPHS) 0.0 else shape.strokeWidth / 2.0
         return MeshedItem(parts, shape.paintBounds(), half)
     }
 
-    private fun meshConnector(connector: ConnectorItem, tolerance: Double): MeshedItem? {
-        val parts = ShapeTessellator.tessellate(connector, tolerance) + listOfNotNull(ShapeTessellator.labelPart(connector))
-        if (parts.isEmpty()) return null
+    private fun meshConnector(connector: ConnectorItem, tolerance: Double, darkInk: Boolean): MeshedItem? {
+        val raw = ShapeTessellator.tessellate(connector, tolerance) + listOfNotNull(ShapeTessellator.labelPart(connector))
+        if (raw.isEmpty()) return null
+        val parts = if (darkInk) raw.map(::invertPart) else raw
         return MeshedItem(parts, connector.paintBounds(), connector.strokeWidth / 2.0)
     }
 
     /** The pass a stroke has to take, from its tool and its resolved ink alpha. */
-    fun passFor(stroke: Stroke): InkPass = when {
+    fun passFor(stroke: Stroke, darkInk: Boolean = false): InkPass = when {
         stroke.tool == Tool.HIGHLIGHTER ->
-            if (stroke.config.highlighterInverse) InkPass.SCREEN else InkPass.MULTIPLY
+            if (stroke.config.highlighterInverse xor darkInk) InkPass.SCREEN else InkPass.MULTIPLY
         stroke.renderColor.a >= 255 -> InkPass.OPAQUE
         else -> InkPass.TRANSLUCENT
     }

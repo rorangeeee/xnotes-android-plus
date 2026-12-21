@@ -17,6 +17,7 @@ class SettingsTest {
 
     @Test fun emptyJsonYieldsDefaults() {
         val s = Settings.fromJson(JSONObject())
+        assertEquals(InkPalette.light, s.toolbarColors)
         assertEquals(InkPalette.dark, s.toolbarColorsDark)
         assertEquals(InkPalette.light, s.toolbarColorsLight)
         assertEquals(5, s.toolbarColorCount)
@@ -102,8 +103,7 @@ class SettingsTest {
     @Test fun roundTripPreservesValues() {
         val original = Settings(
             tools = mapOf(Tool.PEN to com.xnotes.core.tools.ToolConfig(5.0, false, 0.2, 0.1, Rgba(1, 2, 3, 255))),
-            toolbarColorsDark = InkPalette.dark.reversed(),
-            toolbarColorsLight = InkPalette.light.map { it.copy(a = 128) },
+            toolbarColors = InkPalette.light.reversed(),
             activeColor = 2,
             renderScale = 1.5,
             sidebarVisible = true,
@@ -119,6 +119,7 @@ class SettingsTest {
         assertEquals(5.0, back.configFor(Tool.PEN).baseWidth, 1e-9)
         assertFalse(back.configFor(Tool.PEN).pressureEnabled)
         assertEquals(2, back.activeColor)
+        assertEquals(original.toolbarColors, back.toolbarColors)
         assertEquals(original.toolbarColorsDark, back.toolbarColorsDark)
         assertEquals(original.toolbarColorsLight, back.toolbarColorsLight)
         assertEquals(1.5, back.renderScale, 1e-9)
@@ -302,20 +303,24 @@ class SettingsTest {
     @Test fun untouchedSwatchesTakeTheNewLightAndDarkSets() {
         for (saved in listOf(oldSwatches, oldSwatches.take(5))) {
             val s = Settings.fromJson(oldSettings(saved))
+            assertEquals(InkPalette.light, s.toolbarColors)
             assertEquals(InkPalette.dark, s.toolbarColorsDark)
             assertEquals(InkPalette.light, s.toolbarColorsLight)
         }
     }
 
-    @Test fun editedSwatchesServeBothAppearancesUntilOneIsEdited() {
+    @Test fun editedSwatchesUnifyAndInvertAcrossAppearances() {
         val edited = oldSwatches.toMutableList().also { it[3] = Rgba(1, 2, 3) }
         val s = Settings.fromJson(oldSettings(edited))
+        val expectedLight = edited.map { com.xnotes.core.model.AdaptiveColor.invertLightness(it) }
+        assertEquals(expectedLight, s.toolbarColors)
         assertEquals(edited, s.toolbarColorsDark)
-        assertEquals(edited, s.toolbarColorsLight)
-        val lightEdited = s.copy(toolbarColorsLight = edited.toMutableList().also { it[0] = Rgba(4, 5, 6) })
-        val back = Settings.fromJson(lightEdited.toJson())
-        assertEquals(edited, back.toolbarColorsDark)
-        assertEquals(Rgba(4, 5, 6), back.toolbarColorsLight[0])
+        assertEquals(expectedLight, s.toolbarColorsLight)
+
+        val custom = s.copy(toolbarColors = expectedLight.toMutableList().also { it[0] = Rgba(4, 5, 6) })
+        val back = Settings.fromJson(custom.toJson())
+        assertEquals(Rgba(4, 5, 6), back.toolbarColors[0])
+        assertEquals(com.xnotes.core.model.AdaptiveColor.invertLightness(Rgba(4, 5, 6)), back.toolbarColorsDark[0])
     }
 
     @Test fun theLegacyPresetsAreTheOldSwatches() {

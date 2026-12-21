@@ -363,15 +363,16 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
             if (!fillsOnly) add {
                 Column(Modifier.padding(10.dp)) {
                     PanelCaption(stringResource(R.string.caption_colour))
+                    val dark = host.hostDarkInk
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         host.hostToolbarColors.forEach { c ->
-                            ColorDot(c.toComposeColor(), selected = color == c) {
+                            ColorDot(com.xnotes.core.model.AdaptiveColor.forDisplay(c, dark).toComposeColor(), selected = color == c) {
                                 color = c
                                 host.restyleSelection(c, null)
                             }
                         }
                         ColorPickerDot(
-                            color,
+                            com.xnotes.core.model.AdaptiveColor.forDisplay(color, dark),
                             custom = color !in host.hostToolbarColors,
                             onPick = { color = it; host.restyleSelection(it, null) },
                             dismissOnPick = false,
@@ -381,6 +382,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                                 recents = host.hostRecentColors,
                                 onDismiss = dismiss,
                                 onPick = pick,
+                                darkInk = dark,
                             )
                         }
                     }
@@ -403,9 +405,10 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                 Column(Modifier.padding(10.dp)) {
                     PanelCaption(stringResource(R.string.caption_fill_colour))
                     // The toolbar's own swatches; tapping the chosen one again opens the picker on it, as the toolbar does.
+                    val dark = host.hostDarkInk
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!fillsOnly) {
-                            MatchDot(outline, selected = fill == null || fill == outline) {
+                            MatchDot(com.xnotes.core.model.AdaptiveColor.forDisplay(outline, dark), selected = fill == null || fill == outline) {
                                 fill = null
                                 host.refillSelection(null)
                             }
@@ -413,7 +416,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                         host.shownSwatches.forEachIndexed { i, c ->
                             val on = fill == c
                             Box {
-                                ColorDot(c.toComposeColor(), selected = on) {
+                                ColorDot(com.xnotes.core.model.AdaptiveColor.forDisplay(c, dark).toComposeColor(), selected = on) {
                                     if (on) {
                                         editingFill = i
                                     } else {
@@ -437,6 +440,7 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
                                             fill = picked
                                             host.refillSelection(picked, preview = true)
                                         },
+                                        darkInk = dark,
                                     )
                                 }
                             }
@@ -787,16 +791,17 @@ fun MarkupMenu(editor: Editor) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!reading) Box {
+                val dark = editor.inkDisplaysDark
                 val colourLabel = stringResource(R.string.markup_colour)
                 Tooltip(colourLabel) {
                     IconButton(onClick = { colorsOpen = true }, modifier = Modifier.size(46.dp).semantics { contentDescription = colourLabel }) {
-                        Box(Modifier.size(20.dp).clip(CircleShape).background(m.color.toComposeColor()))
+                        Box(Modifier.size(20.dp).clip(CircleShape).background(com.xnotes.core.model.AdaptiveColor.forDisplay(m.color, dark).toComposeColor()))
                     }
                 }
                 DropdownMenu(expanded = colorsOpen, onDismissRequest = { colorsOpen = false }, properties = PopupProperties(focusable = false)) {
                     Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         editor.toolbarColors.take(editor.toolbarColorCount).forEach { c ->
-                            MarkupDot(c.toComposeColor(), active = c.r == m.color.r && c.g == m.color.g && c.b == m.color.b) {
+                            MarkupDot(com.xnotes.core.model.AdaptiveColor.forDisplay(c, dark).toComposeColor(), active = c.r == m.color.r && c.g == m.color.g && c.b == m.color.b) {
                                 colorsOpen = false
                                 editor.recolorMarkup(c)
                             }

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.xnotes.R
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Rgba
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.ColorMath
@@ -137,8 +138,12 @@ internal fun ColorPickerPopup(
     recents: List<Rgba>,
     onDismiss: () -> Unit,
     onPick: (Rgba) -> Unit,
+    darkInk: Boolean = false,
 ) {
-    val was = remember { initial?.copy(a = 255) }
+    val shownRecents = remember(recents, darkInk) {
+        if (darkInk) recents.map { AdaptiveColor.forDisplay(it, true) } else recents
+    }
+    val was = remember { initial?.let { AdaptiveColor.forDisplay(it, darkInk).copy(a = 255) } }
     var current by remember { mutableStateOf(was ?: Rgba(255, 255, 255)) }
     // Hue and saturation are kept explicitly, because a colour does not always carry them: black has
     // no defined hue *or* saturation, and any grey has no hue. Re-deriving them from [current] would
@@ -156,7 +161,8 @@ internal fun ColorPickerPopup(
         if (hsv[2] > 1e-4) sat = hsv[1]
         value = hsv[2]
     }
-    fun commit(c: Rgba) { applyLive(c); onPick(c) }
+    fun emitPick(c: Rgba) = onPick(AdaptiveColor.toCanonical(c, darkInk))
+    fun commit(c: Rgba) { applyLive(c); emitPick(c) }
 
     DropdownMenu(expanded = true, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.large, containerColor = panelColors().sheet) {
         // Sized text keeps material's 24sp line otherwise, which the fixed rows clip.
@@ -170,10 +176,10 @@ internal fun ColorPickerPopup(
                 }
                 // The matrix is a square of the card's width, and both tabs take its height, so
                 // switching tabs never resizes the dialog.
-                val body = DIALOG_WIDTH - 40.dp + if (recents.isEmpty()) 0.dp else RECENT_SIZE + RECENTS_GAP
+                val body = DIALOG_WIDTH - 40.dp + if (shownRecents.isEmpty()) 0.dp else RECENT_SIZE + RECENTS_GAP
                 PanelCard(padding = PaddingValues(10.dp)) {
                     when (tab) {
-                        0 -> SwatchesTab(recents, current, Modifier.height(body)) { commit(it) }
+                        0 -> SwatchesTab(shownRecents, current, Modifier.height(body)) { commit(it) }
                         else -> SpectrumTab(
                             hue, sat, value, current,
                             onShade = { s, v ->
@@ -185,7 +191,7 @@ internal fun ColorPickerPopup(
                                 hue = h
                                 current = ColorMath.hsvToRgb(h, sat, value)
                             },
-                            onCommit = { onPick(current) },
+                            onCommit = { emitPick(current) },
                             modifier = Modifier.height(body),
                         )
                     }

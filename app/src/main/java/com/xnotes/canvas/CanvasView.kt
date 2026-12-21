@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
@@ -542,7 +543,8 @@ class CanvasView @JvmOverloads constructor(
                             val covers = coveringTapes(st, page.items, k, item.bounds())
                             r.withSave {
                                 if (covers != null) r.clipOutPolygons(covers)
-                                r.drawRasterBlended(hc.surface, hc.cover, item.renderColor.a / 255.0 * faint, item.blendMode)
+                                val blend = if (st.isDarkDisplay(page)) AdaptiveColor.invertBlend(item.blendMode) else item.blendMode
+                                r.drawRasterBlended(hc.surface, hc.cover, item.renderColor.a / 255.0 * faint, blend)
                             }
                         }
                     }
@@ -650,9 +652,9 @@ class CanvasView @JvmOverloads constructor(
             st.applyPageTransform(r, page)
             // What stays put is out of the old ink layer, so it is drawn here until a layer that holds it lands.
             val old = ink != null || !st.hasInkBuilt(page)
-            if (old) for (item in v.fills) st.paintItem(item, r)
+            if (old) for (item in v.fills) st.paintItem(item, r, page)
             if (ink != null) drawCut(r, v) { st.drawBands(r, ink) } else st.drawInk(r, page, seen)
-            if (old) for (item in v.over) st.paintItem(item, r)
+            if (old) for (item in v.over) st.paintItem(item, r, page)
         }
     }
 
@@ -682,14 +684,15 @@ class CanvasView @JvmOverloads constructor(
                 val hc = st.highlighterCacheFor(item, page)
                 val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
                 val alpha = item.renderColor.a / 255.0 * faint
+                val blend = if (st.isDarkDisplay(page)) AdaptiveColor.invertBlend(item.blendMode) else item.blendMode
                 r.withSave {
                     r.clipRect(if (v.sideways) Rect.ltrb(-far, -far, v.split, far) else Rect.ltrb(-far, -far, far, v.split))
-                    r.drawRasterBlended(hc.surface, hc.cover, alpha, item.blendMode)
+                    r.drawRasterBlended(hc.surface, hc.cover, alpha, blend)
                 }
                 r.withSave {
                     if (v.sideways) r.translate(v.shift, 0.0) else r.translate(0.0, v.shift)
                     r.clipRect(if (v.sideways) Rect.ltrb(v.resume, -far, far, far) else Rect.ltrb(-far, v.resume, far, far))
-                    r.drawRasterBlended(hc.surface, hc.cover, alpha, item.blendMode)
+                    r.drawRasterBlended(hc.surface, hc.cover, alpha, blend)
                 }
             }
         }
@@ -721,8 +724,9 @@ class CanvasView @JvmOverloads constructor(
         st.paintLiftedUnderText?.invoke(page, r)
         r.withSave {
             st.applyPageTransform(r, page)
-            if (st.flowLifted) st.paintFlow?.invoke(page, r, region)
-            st.paintMath?.invoke(page, r, region)
+            val ir = st.inkRenderer(r, page)
+            if (st.flowLifted) st.paintFlow?.invoke(page, ir, region)
+            st.paintMath?.invoke(page, ir, region)
         }
     }
 

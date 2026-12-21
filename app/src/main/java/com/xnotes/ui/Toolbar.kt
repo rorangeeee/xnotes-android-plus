@@ -195,8 +195,9 @@ private fun ToolbarItemView(
 
         ToolbarItem.COLORS -> editor.toolbarColors.take(editor.toolbarColorCount).forEachIndexed { i, color ->
             Box {
+                val shown = com.xnotes.core.model.AdaptiveColor.forDisplay(color, editor.inkDisplaysDark)
                 Swatch(
-                    color = color.toComposeColor(),
+                    color = shown.toComposeColor(),
                     active = i == editor.activeColorIndex,
                     drag = editor,
                     ink = color,

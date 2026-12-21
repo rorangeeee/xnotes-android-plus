@@ -520,8 +520,8 @@ class NotePageSyncTracker {
         }
 
         /**
-         * Keep [paperColor] when it contrasts cleanly with the foreground items; otherwise switch to
-         * a dark or light fallback so light-on-light or dark-on-dark pages stay legible.
+         * Vision page exports always use a light background (canonical light-paper ink renders
+         * dark on light paper, so dark paper falls back to [LIGHT_FALLBACK_BG]).
          */
         fun resolveBackground(
             items: List<CanvasItem>,
@@ -529,39 +529,7 @@ class NotePageSyncTracker {
             extraInkColor: Rgba? = null,
         ): Rgba {
             val paper = paperColor.withAlpha(255)
-            var weightedSum = 0.0
-            var totalWeight = 0L
-            fun addSample(color: Rgba, weight: Long) {
-                weightedSum += luminance(color) * weight
-                totalWeight += weight
-            }
-
-            for (item in items) {
-                when (item) {
-                    is Stroke -> if (!item.isEmpty && item.tool != Tool.HIGHLIGHTER) {
-                        addSample(item.config.rgba, item.sampleCount.coerceAtLeast(1).toLong())
-                    }
-                    is ShapeItem -> addSample(if (item.isFill) (item.fillRgba ?: item.strokeRgba) else item.strokeRgba, 32L)
-                    is ConnectorItem -> addSample(item.strokeRgba, 32L)
-                    is TapeItem -> addSample(item.coverColor, 32L)
-                    is TextItem -> addSample(item.rgba, 32L)
-                    is ImageItem, is AudioItem -> Unit
-                }
-            }
-            if (extraInkColor != null) {
-                addSample(extraInkColor, 32L)
-            }
-            if (totalWeight <= 0L) {
-                for (item in items) {
-                    if (item is Stroke && !item.isEmpty && item.tool == Tool.HIGHLIGHTER) {
-                        addSample(item.config.rgba, item.sampleCount.coerceAtLeast(1).toLong())
-                    }
-                }
-            }
-            if (totalWeight <= 0L) return paper
-            val avgLuma = weightedSum / totalWeight.toDouble()
-            if (abs(avgLuma - luminance(paper)) >= MIN_LUMA_CONTRAST) return paper
-            return if (avgLuma >= 0.5) DARK_FALLBACK_BG else LIGHT_FALLBACK_BG
+            return if (com.xnotes.core.model.AdaptiveColor.isDarkPaper(paper)) LIGHT_FALLBACK_BG else paper
         }
 
         private fun luminance(c: Rgba): Double =

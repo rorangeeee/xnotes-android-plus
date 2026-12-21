@@ -77,8 +77,9 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             }
             add {
                 MenuRow(stringResource(R.string.colour)) {
-                    ColorOrNone(stringResource(R.string.auto), config.color, editor.flowDefaultColor(), onChange = { apply(config.copy(color = it)) }) { d, p ->
-                        ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    val dark = editor.inkDisplaysDark
+                    ColorOrNone(stringResource(R.string.auto), config.color, editor.flowDefaultColor(), onChange = { apply(config.copy(color = it)) }, darkInk = dark) { d, p ->
+                        ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p, darkInk = dark)
                     }
                 }
             }

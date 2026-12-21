@@ -7,6 +7,7 @@ import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.tools.Tool
 import kotlin.math.ceil
@@ -43,9 +44,9 @@ internal object PdfItemRaster {
     }
 
     /** Render a single item, cropped to its [cover]-clamped paint bounds, into a transparent bitmap. */
-    fun item(item: CanvasItem, cover: Rect): Raster? {
+    fun item(item: CanvasItem, cover: Rect, darkInk: Boolean = false): Raster? {
         // A shape's label stays out of its picture: the exporter writes it on top as real text.
-        return region(item.paintBounds(), cover) { r, _ ->
+        return region(item.paintBounds(), cover, darkInk = darkInk) { r, _ ->
             when (item) {
                 is ShapeItem -> item.paintBody(r)
                 is ConnectorItem -> item.paintBody(r)
@@ -59,7 +60,7 @@ internal object PdfItemRaster {
      * bitmap. [paint] is handed the crop it actually got, which the flow-text layer needs to lay out
      * the right slice. Null when the crop is empty or falls outside the page entirely.
      */
-    fun region(want: Rect, cover: Rect, paint: (Renderer, Rect) -> Unit): Raster? {
+    fun region(want: Rect, cover: Rect, darkInk: Boolean = false, paint: (Renderer, Rect) -> Unit): Raster? {
         val left = want.left.coerceAtLeast(cover.left)
         val top = want.top.coerceAtLeast(cover.top)
         val right = want.right.coerceAtMost(cover.right)
@@ -74,7 +75,8 @@ internal object PdfItemRaster {
         canvas.scale((w / cw).toFloat(), (h / ch).toFloat()) // content px → bitmap px
         canvas.translate(-left.toFloat(), -top.toFloat())
         val crop = Rect(left, top, cw, ch)
-        paint(AndroidRenderer(canvas), crop)
+        val r: Renderer = AndroidRenderer(canvas).let { if (darkInk) DarkInkRenderer(it) else it }
+        paint(r, crop)
         return Raster(bmp, crop)
     }
 

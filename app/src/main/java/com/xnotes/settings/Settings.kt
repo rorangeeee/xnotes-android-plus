@@ -52,9 +52,8 @@ data class Settings(
     val viewDefaultsDark: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings.factory(dark = true),
     val tools: Map<Tool, ToolConfig> = emptyMap(),
     val shapeConfig: ShapeConfig = ShapeConfig(),
-    /** The toolbar swatches while the app is dark, and while it is light; slot for slot partners. */
-    val toolbarColorsDark: List<Rgba> = InkPalette.dark,
-    val toolbarColorsLight: List<Rgba> = InkPalette.light,
+    /** Unified canonical toolbar swatches (stored in light-paper space; inverted for dark display). */
+    val toolbarColors: List<Rgba> = InkPalette.light,
     val toolbarColorCount: Int = 5,
     val toolbarLayout: ToolbarLayout = ToolbarLayout.DEFAULT,
     /** The infinite canvas's own bar. A separate layout because the two hold different items. */
@@ -103,7 +102,11 @@ data class Settings(
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
-    fun toolbarColors(dark: Boolean): List<Rgba> = if (dark) toolbarColorsDark else toolbarColorsLight
+    val toolbarColorsLight: List<Rgba> get() = toolbarColors
+
+    val toolbarColorsDark: List<Rgba> get() = toolbarColors.map { com.xnotes.core.model.AdaptiveColor.invertLightness(it) }
+
+    fun toolbarColors(dark: Boolean): List<Rgba> = if (dark) toolbarColorsDark else toolbarColors
 
     fun viewDefaults(dark: Boolean): com.xnotes.canvas.ViewSettings = if (dark) viewDefaultsDark else viewDefaultsLight
 
@@ -132,8 +135,9 @@ data class Settings(
         toolsObj.put("shape", shapeConfigJson(shapeConfig))
         return JSONObject()
             .put("tools", toolsObj)
+            .put("toolbar_colors_unified", true)
             .put("toolbar_colors", JSONArray().apply { toolbarColorsDark.forEach { put(rgbaArr(it)) } })
-            .put("toolbar_colors_light", JSONArray().apply { toolbarColorsLight.forEach { put(rgbaArr(it)) } })
+            .put("toolbar_colors_light", JSONArray().apply { toolbarColors.forEach { put(rgbaArr(it)) } })
             .put("toolbar_color_count", toolbarColorCount)
             .put("toolbar_layout", toolbarLayoutJson(toolbarLayout))
             .put("canvas_toolbar_layout", toolbarLayoutJson(canvasToolbarLayout))
@@ -179,7 +183,7 @@ data class Settings(
             }
             val shape = toolsObj?.optJSONObject("shape")?.let { shapeConfig(it) } ?: ShapeConfig()
 
-            val (darkColors, lightColors) = toolbarColors(o)
+            val unifiedColors = toolbarColors(o)
             val (viewLight, viewDark) = viewDefaults(o)
 
             return Settings(
@@ -187,8 +191,7 @@ data class Settings(
                 viewDefaultsDark = viewDark,
                 tools = tools,
                 shapeConfig = shape,
-                toolbarColorsDark = darkColors,
-                toolbarColorsLight = lightColors,
+                toolbarColors = unifiedColors,
                 toolbarColorCount = o.optInt("toolbar_color_count", 5).coerceIn(1, InkPalette.MAX_SWATCHES),
                 toolbarLayout = toolbarLayout(o.optJSONObject("toolbar_layout")),
                 canvasToolbarLayout = toolbarLayout(
@@ -411,14 +414,30 @@ data class Settings(
             )
         }
 
-        /** The dark and light swatches, each filled out to a full set from its presets. */
-        private fun toolbarColors(o: JSONObject): Pair<List<Rgba>, List<Rgba>> {
+        /** Unified canonical swatches (light-paper space), padded to [InkPalette.MAX_SWATCHES]. */
+        private fun toolbarColors(o: JSONObject): List<Rgba> {
             fun filled(colors: List<Rgba>, presets: List<Rgba>) = (colors + presets.drop(colors.size)).take(InkPalette.MAX_SWATCHES)
-            val saved = rgbaList(o.optJSONArray("toolbar_colors"))
-            o.optJSONArray("toolbar_colors_light")?.let { return filled(saved, InkPalette.dark) to filled(rgbaList(it), InkPalette.light) }
-            // One set from before the split: never touched, it gives way to both new sets; edited, it serves both.
-            val legacy = filled(saved, InkPalette.legacyPresets)
-            return if (legacy == InkPalette.legacyPresets) InkPalette.dark to InkPalette.light else legacy to legacy
+            val savedLightRaw = o.optJSONArray("toolbar_colors_light")
+            if (o.optBoolean("toolbar_colors_unified", false)) {
+                return filled(rgbaList(savedLightRaw), InkPalette.light)
+            }
+            val savedDarkRaw = rgbaList(o.optJSONArray("toolbar_colors"))
+            val savedLight = savedLightRaw?.let { filled(rgbaList(it), InkPalette.light) }
+            if (savedLight != null && savedLight != InkPalette.light) return savedLight
+            if (savedLight != null) {
+                return if (savedDarkRaw.isNotEmpty() && filled(savedDarkRaw, InkPalette.dark) != InkPalette.dark) {
+                    filled(savedDarkRaw, InkPalette.dark).map { com.xnotes.core.model.AdaptiveColor.invertLightness(it) }
+                } else {
+                    InkPalette.light
+                }
+            }
+            // One set from before the split: never touched -> new presets; edited -> invert to light-paper space.
+            val legacy = filled(savedDarkRaw, InkPalette.legacyPresets)
+            return if (legacy == InkPalette.legacyPresets) {
+                InkPalette.light
+            } else {
+                legacy.map { com.xnotes.core.model.AdaptiveColor.invertLightness(it) }
+            }
         }
 
         private fun rgbaList(arr: JSONArray?): List<Rgba> {

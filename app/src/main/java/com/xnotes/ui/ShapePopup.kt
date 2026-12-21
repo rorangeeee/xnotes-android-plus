@@ -34,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.shapes.ConnectorPage
 import com.xnotes.core.shapes.ConnectorPreset
@@ -195,12 +196,13 @@ private fun FillColourRow(chosen: Rgba?, ink: Rgba, host: SwatchHost, onPick: (R
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Swatch(ink, selected = chosen == null, label = stringResource(R.string.fill_match_outline), mark = true) { onPick(null) }
+            val dark = host.hostDarkInk
+            Swatch(AdaptiveColor.forDisplay(ink, dark), selected = chosen == null, label = stringResource(R.string.fill_match_outline), mark = true) { onPick(null) }
             host.shownSwatches.forEachIndexed { i, c ->
                 val colour = c.withAlpha(255)
                 val on = chosen == colour
                 Box {
-                    Swatch(colour, selected = on, label = null) { if (on) editing = i else onPick(colour) }
+                    Swatch(AdaptiveColor.forDisplay(colour, dark), selected = on, label = null) { if (on) editing = i else onPick(colour) }
                     if (editing == i) {
                         ColorPickerPopup(
                             initial = colour,
@@ -213,6 +215,7 @@ private fun FillColourRow(chosen: Rgba?, ink: Rgba, host: SwatchHost, onPick: (R
                                 host.recolorSwatch(i, picked)
                                 onPick(picked.withAlpha(255))
                             },
+                            darkInk = dark,
                         )
                     }
                 }

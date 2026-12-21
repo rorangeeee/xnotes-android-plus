@@ -3,6 +3,7 @@ package com.xnotes.canvas
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.SurfaceFactory
@@ -54,6 +55,9 @@ class WetInkCache(private val surfaceFactory: SurfaceFactory) {
     /** Centreline arc those points spent, which is where the dashed pen's rhythm has got to. */
     private var bakedArc = 0.0
 
+    /** Whether the baked raster holds lightness-inverted dark-paper ink. */
+    private var bakedDarkInk = false
+
     /**
      * Draw [stroke]'s live ink into [r], baking whatever has settled since the last frame. Returns
      * false when this stroke is not one the cache can hold, or when it is not yet long enough to be
@@ -62,19 +66,20 @@ class WetInkCache(private val surfaceFactory: SurfaceFactory) {
      * [res] is device px per page px and [maxPixels] caps the surface, since a stroke sweeping a
      * zoomed-in page could otherwise ask for a buffer far larger than the screen showing it.
      */
-    fun paint(r: Renderer, stroke: Stroke, res: Double, maxPixels: Long): Boolean {
+    fun paint(r: Renderer, stroke: Stroke, res: Double, maxPixels: Long, darkInk: Boolean = false): Boolean {
         val ribbon = stroke.wetRibbon ?: return false
         if (!stroke.wetCacheable) return false
-        if (owner !== stroke || abs(this.res - res) > 1e-9) {
+        if (owner !== stroke || abs(this.res - res) > 1e-9 || bakedDarkInk != darkInk) {
             owner = stroke
             this.res = res
+            bakedDarkInk = darkInk
             baked = 0
             bakedArc = 0.0
         }
         val settled = ribbon.settledCount
         if (settled < MIN_BAKE_POINTS) return false
         if (!ensureRoom(ribbon.bounds(), maxPixels)) return false
-        bake(stroke, ribbon, settled)
+        bake(stroke, ribbon, settled, darkInk)
         val s = surface ?: return false
         r.drawRaster(s, cover)
         // One point back, so the live run and the baked one share a disc and cannot leave a gap,
@@ -93,6 +98,7 @@ class WetInkCache(private val surfaceFactory: SurfaceFactory) {
         baked = 0
         bakedArc = 0.0
         res = 0.0
+        bakedDarkInk = false
         cover = Rect(0.0, 0.0, 0.0, 0.0)
     }
 
@@ -152,9 +158,10 @@ class WetInkCache(private val surfaceFactory: SurfaceFactory) {
      * so it is both the phase this run starts at and — once this run's own length is added — the
      * phase the live tail starts at. Neither is ever measured from the head of the stroke.
      */
-    private fun bake(stroke: Stroke, ribbon: WetRibbon, settled: Int) {
+    private fun bake(stroke: Stroke, ribbon: WetRibbon, settled: Int, darkInk: Boolean) {
         if (settled <= baked) return
-        val r = into ?: return
+        val base = into ?: return
+        val r = if (darkInk) DarkInkRenderer(base) else base
         // From one point back, so the segment bridging the last baked point to the next one is
         // drawn; its disc is simply laid down again, which opaque ink does not notice.
         val from = max(baked - 1, 0)

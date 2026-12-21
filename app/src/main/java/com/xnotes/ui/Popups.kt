@@ -64,6 +64,7 @@ import com.xnotes.canvas.PdfColorFilter
 import com.xnotes.canvas.ViewOverrides
 import com.xnotes.canvas.ViewSettings
 import com.xnotes.canvas.ViewingMode
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageEdge
 import com.xnotes.core.model.PageMargins
@@ -165,7 +166,9 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     fun emit() = editor.updateToolConfig(tool, current())
 
     val active = editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex)
-    val ink = colorOverride ?: active ?: LocalPalette.current.text
+    val dark = editor.hostDarkInk
+    val fallback = AdaptiveColor.LIGHT_DEFAULT_TEXT
+    val ink = colorOverride ?: active ?: fallback
     val hasPressure = tool == Tool.PEN || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER
     // Glow is offered on every stroke tool except the highlighter (translucent) and the
     // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
@@ -182,10 +185,11 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                     ColorOrNone(
                         stringResource(R.string.default_choice),
                         colorOverride,
-                        suggested = active ?: LocalPalette.current.text,
+                        suggested = active ?: fallback,
                         onChange = { colorOverride = it; emit() },
+                        darkInk = dark,
                     ) { d, p ->
-                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
+                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p, darkInk = dark)
                     }
                 }
             }
@@ -457,13 +461,16 @@ fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
                 MenuSegmented(modes.map { stringResource(it.labelRes) }, modes.indexOf(mode)) { mode = modes[it]; emit() }
                 MenuRow(stringResource(R.string.caption_colour)) {
                     val active = editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex)
+                    val dark = editor.hostDarkInk
+                    val fallback = AdaptiveColor.LIGHT_DEFAULT_TEXT
                     ColorOrNone(
                         stringResource(R.string.default_choice),
                         colorOverride,
-                        suggested = active ?: LocalPalette.current.text,
+                        suggested = active ?: fallback,
                         onChange = { colorOverride = it; emit() },
+                        darkInk = dark,
                     ) { d, p ->
-                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
+                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p, darkInk = dark)
                     }
                 }
             }
@@ -570,6 +577,7 @@ fun ColorSwitcherPopup(host: ToolPopupHost, index: Int, onDismiss: () -> Unit) {
         recents = host.hostRecentColors,
         onDismiss = { host.rememberSwatchColor(index); onDismiss() },
         onPick = { host.setSwatchColor(index, it) },
+        darkInk = host.hostDarkInk,
     )
 }
 

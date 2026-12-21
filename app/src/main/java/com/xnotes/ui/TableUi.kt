@@ -227,7 +227,8 @@ private fun Stepper(label: String, value: String, modifier: Modifier = Modifier,
 /** Auto (null = follow the theme) or a colour of its own. */
 @Composable
 private fun TableColor(value: com.xnotes.core.model.Rgba?, auto: com.xnotes.core.model.Rgba, editor: Editor, onChange: (com.xnotes.core.model.Rgba?) -> Unit) {
-    ColorOrNone(stringResource(R.string.auto), value, auto, onChange) { d, p -> ColorPickerPopup(value ?: auto, editor.recentColors, d, p) }
+    val dark = editor.inkDisplaysDark
+    ColorOrNone(stringResource(R.string.auto), value, auto, onChange, darkInk = dark) { d, p -> ColorPickerPopup(value ?: auto, editor.recentColors, d, p, darkInk = dark) }
 }
 
 // --- edit mode ---

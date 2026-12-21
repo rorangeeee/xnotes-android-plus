@@ -13,12 +13,14 @@ import com.xnotes.core.infinite.BackgroundPattern
 import com.xnotes.core.infinite.CanvasPdfLayout
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.isFinite
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.paintPagePattern
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.Mark
 import com.xnotes.core.pal.Renderer
 import java.io.BufferedOutputStream
@@ -81,7 +83,7 @@ object CanvasPdfExporter {
                 cs.addRect(0f, 0f, wPts, hPts)
                 cs.fill()
                 cs.appendRawCommands("EMC\n")
-                if (!paintContent(cs, ctx, page, doc, items, layout, hPts, onProgress, isCancelled)) return
+                if (!paintContent(cs, ctx, page, doc, items, layout, hPts, AdaptiveColor.isDarkPaper(paperColor), onProgress, isCancelled)) return
             }
             ctx.finish()
             // PdfBox writes a file token by token; buffered, that is a few large writes, not many tiny ones.
@@ -102,6 +104,7 @@ object CanvasPdfExporter {
         items: List<CanvasItem>,
         layout: CanvasPdfLayout.Layout,
         hPts: Float,
+        darkInk: Boolean,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
     ): Boolean {
@@ -110,6 +113,7 @@ object CanvasPdfExporter {
         // Map the cover's top-left corner onto the page's, in the (translate + axis scale) form
         // PdfBoxRenderer takes: user = (ox + x·s, oy − y·s).
         val r = PdfBoxRenderer(cs, ctx, pdfPage, -cover.left * s, hPts + cover.top * s, s)
+        val inkRenderer: Renderer = if (darkInk) DarkInkRenderer(r) else r
         r.beginMark(Mark.Decoration)
         paintRuling(doc, r, layout)
         r.endMark()
@@ -117,14 +121,14 @@ object CanvasPdfExporter {
             if (isCancelled()) return false
             r.beginMark(PdfTags.markOf(item))
             if (PdfItemRaster.needsRaster(item)) {
-                PdfItemRaster.item(item, cover)?.let { raster ->
+                PdfItemRaster.item(item, cover, darkInk = darkInk)?.let { raster ->
                     r.drawItemBitmap(raster.bmp, raster.rect)
                     raster.bmp.recycle()
                 }
-                if (item is ShapeItem) item.paintLabel(r)
-                if (item is ConnectorItem) item.paintLabel(r)
+                if (item is ShapeItem) item.paintLabel(inkRenderer)
+                if (item is ConnectorItem) item.paintLabel(inkRenderer)
             } else {
-                item.paint(r)
+                item.paint(inkRenderer)
             }
             r.endMark()
             // Let the ribbon go the moment the single pass is past it, so a dense canvas's whole

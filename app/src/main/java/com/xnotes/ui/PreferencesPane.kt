@@ -1101,6 +1101,7 @@ internal fun ColorOrNone(
     value: Rgba?,
     suggested: Rgba,
     onChange: (Rgba?) -> Unit,
+    darkInk: Boolean = false,
     picker: @Composable (onDismiss: () -> Unit, onPick: (Rgba) -> Unit) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1109,6 +1110,7 @@ internal fun ColorOrNone(
     var open by remember { mutableStateOf(false) }
     val on = value != null
     val shown = value ?: kept ?: suggested
+    val displayShown = com.xnotes.core.model.AdaptiveColor.forDisplay(shown, darkInk)
     val outer = MaterialTheme.shapes.small
     val inner = outer.nested(3.dp, LocalDensity.current)
     val chosen = palette.selectionBackground.toComposeColor()
@@ -1158,7 +1160,7 @@ internal fun ColorOrNone(
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(18.dp).clip(CircleShape).background(shown.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape))
+                Box(Modifier.size(18.dp).clip(CircleShape).background(displayShown.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape))
                 if (on) Icon(XnotesIcons.chevronDown, null, tint = onChosen, modifier = Modifier.size(12.dp))
             }
             // The picker edits live across several taps, so it stays until a tap outside.

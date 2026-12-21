@@ -62,12 +62,15 @@ internal object Outline {
      */
     fun paintNeon(r: Renderer, paths: List<ShapePath>, fill: Rgba?, pen: Pen, strength: Double, bounds: Rect) {
         val s = strength.coerceIn(0.0, 1.0)
-        ShapePainter.fill(r, paths, fill, pen.color)
-        r.saveLayerAlpha(bounds, GLOW_ALPHA_MIN + GLOW_ALPHA_SPAN * s)
-        ShapePainter.stroke(r, paths, pen.copy(color = pen.color.withAlpha(255), glowRadius = glowRadius(pen.width, s)))
-        r.restore()
-        ShapePainter.stroke(r, paths, pen)
-        ShapePainter.stroke(r, paths, pen.copy(color = Rgba(255, 255, 255, 255), width = (pen.width * CORE_WIDTH_FRAC).coerceAtLeast(CORE_WIDTH_MIN)))
+        val target = r.raw()
+        val effPen = if (r.darkInk) pen.copy(color = AdaptiveColor.invertLightness(pen.color)) else pen
+        val effFill = if (r.darkInk && fill != null) AdaptiveColor.invertLightness(fill) else fill
+        ShapePainter.fill(target, paths, effFill, effPen.color)
+        target.saveLayerAlpha(bounds, GLOW_ALPHA_MIN + GLOW_ALPHA_SPAN * s)
+        ShapePainter.stroke(target, paths, effPen.copy(color = effPen.color.withAlpha(255), glowRadius = glowRadius(effPen.width, s)))
+        target.restore()
+        ShapePainter.stroke(target, paths, effPen)
+        ShapePainter.stroke(target, paths, effPen.copy(color = Rgba(255, 255, 255, 255), width = (effPen.width * CORE_WIDTH_FRAC).coerceAtLeast(CORE_WIDTH_MIN)))
     }
 
     /**

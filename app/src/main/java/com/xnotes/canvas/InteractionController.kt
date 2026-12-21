@@ -647,7 +647,7 @@ class InteractionController(
                 r.withSave {
                     r.translate(moveOffset.x, moveOffset.y)
                     state.applyPageTransform(r, page)
-                    state.paintItem(sel.item, r)
+                    state.paintItem(sel.item, r, page)
                 }
             }
         }
@@ -4931,21 +4931,23 @@ class InteractionController(
             for (sel in selection) {
                 if (sel.item in followed) continue
                 val pr = state.pageRects.getOrNull(sel.pageIndex) ?: continue
-                if (state.isUnderText(state.document.pages[sel.pageIndex], sel.item)) continue // painted under the ink
+                val page = state.document.pages[sel.pageIndex]
+                if (state.isUnderText(page, sel.item)) continue // painted under the ink
                 r.withSave {
                     r.translate(pr.left + moveOffset.x, pr.top + moveOffset.y)
-                    state.applyPageTransform(r, state.document.pages[sel.pageIndex])
-                    state.paintItem(sel.item, r)
+                    state.applyPageTransform(r, page)
+                    state.paintItem(sel.item, r, page)
                 }
             }
 
             // Connectors kept joined to what moves, placed in the model frame by frame.
             for ((pi, f) in follows) {
                 val pr = state.pageRects.getOrNull(pi) ?: continue
+                val page = state.document.pages[pi]
                 r.withSave {
                     r.translate(pr.left, pr.top)
-                    state.applyPageTransform(r, state.document.pages[pi])
-                    for (item in f.items) state.paintItem(item, r)
+                    state.applyPageTransform(r, page)
+                    for (item in f.items) state.paintItem(item, r, page)
                 }
             }
 
@@ -4953,10 +4955,11 @@ class InteractionController(
             editingText?.let { box ->
                 val pr = state.pageRects.getOrNull(editingPageIndex)
                 if (pr != null) {
+                    val page = state.document.pages[editingPageIndex]
                     r.withSave {
                         r.translate(pr.left, pr.top)
-                        state.applyPageTransform(r, state.document.pages[editingPageIndex])
-                        state.paintItem(box, r)
+                        state.applyPageTransform(r, page)
+                        state.paintItem(box, r, page)
                     }
                     // Only a box with a width of its own shows where its lines will wrap.
                     if (!box.autoWidth) r.strokePolygon(boxFrame(state.fromPageSpaceRect(editingPageIndex, box.bounds())), boxFramePen())
@@ -4967,10 +4970,11 @@ class InteractionController(
             editingLabel?.let { shape ->
                 val pr = state.pageRects.getOrNull(labelPageIndex)
                 if (pr != null) {
+                    val page = state.document.pages[labelPageIndex]
                     r.withSave {
                         r.translate(pr.left, pr.top)
-                        state.applyPageTransform(r, state.document.pages[labelPageIndex])
-                        shape.paint(r)
+                        state.applyPageTransform(r, page)
+                        shape.paint(state.inkRenderer(r, page))
                     }
                 }
             }
@@ -4978,21 +4982,35 @@ class InteractionController(
             // Live in-progress stroke / shape preview, clipped to its page. The stroke goes through
             // the wet cache, which blits whatever has stopped moving instead of refilling it.
             if (frontInk?.live != true) {
-                liveStroke?.let { stroke -> paintClippedToPage(r, strokePageIndex) { state.paintLiveStroke(r, stroke) } }
+                liveStroke?.let { stroke ->
+                    val page = strokePageIndex?.let { state.document.pages.getOrNull(it) }
+                    paintClippedToPage(r, strokePageIndex) { state.paintLiveStroke(r, stroke, page) }
+                }
             }
-            pendingShape?.let { shape -> paintClippedToPage(r, shapePageIndex) { shape.paint(r) } }
-            pendingTape?.let { tape -> paintClippedToPage(r, tapePageIndex) { tape.paint(r) } }
-            connectorDraft?.let { d -> paintClippedToPage(r, connectorPage) { d.connector.paint(r) } }
+            pendingShape?.let { shape ->
+                val page = shapePageIndex?.let { state.document.pages.getOrNull(it) }
+                paintClippedToPage(r, shapePageIndex) { shape.paint(if (page != null) state.inkRenderer(r, page) else r) }
+            }
+            pendingTape?.let { tape ->
+                val page = tapePageIndex?.let { state.document.pages.getOrNull(it) }
+                paintClippedToPage(r, tapePageIndex) { tape.paint(if (page != null) state.inkRenderer(r, page) else r) }
+            }
+            connectorDraft?.let { d ->
+                val page = connectorPage?.let { state.document.pages.getOrNull(it) }
+                paintClippedToPage(r, connectorPage) { d.connector.paint(if (page != null) state.inkRenderer(r, page) else r) }
+            }
 
             // Disappearing ink (magic wand): ephemeral strokes drawn live at the shared fade alpha,
             // without mutating their stored colour. Highlighters keep their MULTIPLY look while fading.
             for (fs in fadingStrokes) {
                 // Still on the front buffer, which would otherwise draw it a second time.
                 if (frontInk?.holding(fs.stroke) == true) continue
+                val page = state.document.pages.getOrNull(fs.pageIndex)
                 paintClippedToPage(r, fs.pageIndex) {
-                    r.saveLayerBlended(fs.stroke.paintBounds(), fadeAlpha, fs.stroke.blendMode)
-                    fs.stroke.paint(r)
-                    r.restore()
+                    val ir = if (page != null) state.inkRenderer(r, page) else r
+                    ir.saveLayerBlended(fs.stroke.paintBounds(), fadeAlpha, fs.stroke.blendMode)
+                    fs.stroke.paint(ir)
+                    ir.restore()
                 }
             }
 

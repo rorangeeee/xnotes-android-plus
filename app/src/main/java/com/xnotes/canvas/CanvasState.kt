@@ -3,6 +3,7 @@ package com.xnotes.canvas
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
@@ -19,6 +20,7 @@ import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.insets
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.model.resolvedTemplate
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.SurfaceFactory
@@ -1545,13 +1547,26 @@ class CanvasState(
     @Volatile
     var fade: InkFade? = null
 
+    /** Effective PDF inversion percentage (0..100) from the active View settings. */
+    @Volatile
+    var pdfInvertPercent: Int = 0
+
+    /** True when ink drawn on [page] should use lightness-inverted dark-paper colors. */
+    fun isDarkDisplay(page: Page): Boolean =
+        AdaptiveColor.isDarkPage(page.pdfPage != null, paperColor(page), pdfInvertPercent)
+
+    /** Wrap [r] in [DarkInkRenderer] when [page]'s displayed background is dark. */
+    fun inkRenderer(r: Renderer, page: Page): Renderer =
+        if (isDarkDisplay(page)) DarkInkRenderer(r) else r
+
     /** Paint one item, faint if the playback fades it. */
-    fun paintItem(item: CanvasItem, r: Renderer) {
+    fun paintItem(item: CanvasItem, r: Renderer, page: Page? = null) {
+        val ir = if (page != null) inkRenderer(r, page) else r
         val f = fade
-        if (f == null || !f.fades(item)) return item.paint(r)
-        r.saveLayerAlpha(item.paintBounds(), InkFade.ALPHA)
-        item.paint(r)
-        r.restore()
+        if (f == null || !f.fades(item)) return item.paint(ir)
+        ir.saveLayerAlpha(item.paintBounds(), InkFade.ALPHA)
+        item.paint(ir)
+        ir.restore()
     }
 
     /**
@@ -1570,7 +1585,7 @@ class CanvasState(
     private fun renderInk(page: Page, grid: BandGrid, k: Int, items: InkItems, includeFlow: Boolean): Band {
         val surface = surfaceFactory.create(grid.surfaceW(k), grid.surfaceH(k), 1.0)
         surface.fill(TRANSPARENT)
-        val r = surface.renderer()
+        val r = inkRenderer(surface.renderer(), page)
         grid.enter(r, k) // the grid covers the margins, so page space starts inset
         val held = grid.held(k)
         val f = fade
@@ -1618,7 +1633,8 @@ class CanvasState(
     fun highlighterCacheFor(stroke: Stroke, page: Page): HighlighterCacheEntry {
         val res = clampedRes(page)
         val g = stroke.geometry()
-        val opaque = stroke.renderColor.withAlpha(255)
+        val dark = isDarkDisplay(page)
+        val opaque = AdaptiveColor.forDisplay(stroke.renderColor, dark).withAlpha(255)
         val existing = hlCaches[stroke]
         if (existing != null && existing.geom === g && existing.opaque == opaque && existing.cuts === stroke.cuts &&
             (zoomingInProgress || abs(existing.res - res) < 1e-6)
@@ -1626,16 +1642,17 @@ class CanvasState(
             return existing
         }
         existing?.surface?.recycle()
-        return buildHighlighter(stroke, res, g, opaque).also { hlCaches[stroke] = it }
+        return buildHighlighter(stroke, res, g, opaque, dark).also { hlCaches[stroke] = it }
     }
 
-    private fun buildHighlighter(stroke: Stroke, res: Double, g: StrokeGeometry, opaque: Rgba): HighlighterCacheEntry {
+    private fun buildHighlighter(stroke: Stroke, res: Double, g: StrokeGeometry, opaque: Rgba, dark: Boolean): HighlighterCacheEntry {
         val cover = stroke.bounds().outset(HL_PAD)
         val w = ceil(cover.w * res).toInt().coerceAtLeast(1)
         val h = ceil(cover.h * res).toInt().coerceAtLeast(1)
         val surface = surfaceFactory.create(w, h, 1.0)
         surface.fill(TRANSPARENT)
-        val r = surface.renderer()
+        val base = surface.renderer()
+        val r = if (dark) DarkInkRenderer(base) else base
         r.scale(res, res)
         r.translate(-cover.left, -cover.top)
         stroke.paintHighlighterRibbon(r)
@@ -1864,15 +1881,16 @@ class CanvasState(
 
     /** Repaint [page]'s cached ink where it meets [region]: the fills under its typed text, the text, then the rest. */
     private fun paintInk(page: Page, r: Renderer, region: Rect) {
+        val ir = inkRenderer(r, page)
         val n = PageLayers.underText(page.items)
         val f = fade
         if (!flowLifted) {
-            InkFade.paint(page.items.subList(0, n), r, f, { !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(r) }
-            paintFlow?.invoke(page, r, region)
+            InkFade.paint(page.items.subList(0, n), ir, f, { !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(ir) }
+            paintFlow?.invoke(page, ir, region)
         }
-        InkFade.paint(page.items.subList(n, page.items.size), r, f, {
+        InkFade.paint(page.items.subList(n, page.items.size), ir, f, {
             !isLiftedItem(it) && !it.isHighlighterInk() && it.paintBounds().intersects(region)
-        }) { it.paint(r) }
+        }) { it.paint(ir) }
     }
 
     /**
@@ -1881,8 +1899,9 @@ class CanvasState(
      */
     fun paintUnderText(page: Page, r: Renderer, region: Rect) {
         if (!flowLifted) return
+        val ir = inkRenderer(r, page)
         val n = PageLayers.underText(page.items)
-        InkFade.paint(page.items.subList(0, n), r, fade, { !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(r) }
+        InkFade.paint(page.items.subList(0, n), ir, fade, { !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(ir) }
     }
 
     /** True when [item] is one of the fills under [page]'s typed text. */
@@ -1971,10 +1990,12 @@ class CanvasState(
      * could ask for a buffer many times the screen it is drawn on, and past that cap redrawing the
      * ribbon is the cheaper of the two.
      */
-    fun paintLiveStroke(r: Renderer, stroke: Stroke) {
+    fun paintLiveStroke(r: Renderer, stroke: Stroke, page: Page? = null) {
         val res = (zoom * renderScale).coerceAtLeast(0.01)
         val cap = 2L * max(viewportW, 1) * max(viewportH, 1)
-        if (!wetInk.paint(r, stroke, res, cap)) stroke.paint(r)
+        val dark = page?.let { isDarkDisplay(it) } ?: false
+        val ir = if (dark) DarkInkRenderer(r) else r
+        if (!wetInk.paint(ir, stroke, res, cap, dark)) stroke.paint(ir)
     }
 
     /**
@@ -2400,12 +2421,13 @@ class CanvasState(
             ri.clipRect(d.pr)
             ri.translate(d.pr.left, d.pr.top)
             applyPageTransform(ri, d.page)
+            val pri = inkRenderer(ri, d.page)
             val f = fade
-            InkFade.paint(d.items.under, ri, f) { it.paint(ri) }
+            InkFade.paint(d.items.under, pri, f) { it.paint(pri) }
             if (withFlow && d.region.w > 0.0 && d.region.h > 0.0) {
-                paintFlow?.invoke(d.page, ri, d.region)
+                paintFlow?.invoke(d.page, pri, d.region)
             }
-            InkFade.paint(d.items.over, ri, f) { it.paint(ri) }
+            InkFade.paint(d.items.over, pri, f) { it.paint(pri) }
             ri.restore()
         }
     }
@@ -2423,7 +2445,7 @@ class CanvasState(
         r.clipRect(pr)
         r.translate(pr.left, pr.top)
         applyPageTransform(r, page)
-        paintItem(item, r)
+        paintItem(item, r, page)
         r.restore()
     }
 

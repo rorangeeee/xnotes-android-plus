@@ -338,23 +338,24 @@ class NotePageSyncTrackerTest {
 
         val layout = NotePageSyncTracker.computeFullPageLayout(
             cover = a4Cover,
-            items = listOf(makeStroke(100.0, 100.0, 300.0, 140.0, offWhiteInk)),
+            items = listOf(makeStroke(100.0, 100.0, 300.0, 140.0, charcoalInk)),
             paperColor = darkPaper,
             isPdfPage = false,
         )
         assertTrue(layout.widthPx <= NotePageSyncTracker.MAX_EDGE_PX)
         assertTrue(layout.heightPx <= NotePageSyncTracker.MAX_EDGE_PX)
         assertTrue(layout.widthPx.toLong() * layout.heightPx.toLong() <= NotePageSyncTracker.MAX_PIXELS)
-        assertEquals(darkPaper, layout.background)
+        // Dark paper always resolves to the light Vision export background.
+        assertEquals(NotePageSyncTracker.LIGHT_FALLBACK_BG, layout.background)
 
-        // Low-contrast non-PDF page falls back to readable background.
-        val lowContrast = NotePageSyncTracker.computeFullPageLayout(
+        // Light paper stays light even when strokes are light (never falls back to DARK_FALLBACK_BG).
+        val lightKept = NotePageSyncTracker.computeFullPageLayout(
             cover = a4Cover,
             items = listOf(makeStroke(100.0, 100.0, 300.0, 140.0, offWhiteInk)),
             paperColor = whitePaper,
             isPdfPage = false,
         )
-        assertEquals(NotePageSyncTracker.DARK_FALLBACK_BG, lowContrast.background)
+        assertEquals(whitePaper, lightKept.background)
 
         // PDF page always preserves its paper color.
         val pdfLayout = NotePageSyncTracker.computeFullPageLayout(
@@ -375,13 +376,13 @@ class NotePageSyncTrackerTest {
         assertTrue(k1.startsWith("物理笔记__"))
         assertEquals("Untitled__unsaved", kUnsaved)
 
-        // Image-only page keeps paper color.
+        // Image-only page on dark paper also resolves to the light export background.
         val imgLayout = NotePageSyncTracker.computeFullPageLayout(
             cover = a4Cover,
             items = listOf(ImageItem(ImageData(File("a.png"), 100, 100), Rect(0.0, 0.0, 100.0, 100.0))),
             paperColor = darkPaper,
             isPdfPage = false,
         )
-        assertEquals(darkPaper, imgLayout.background)
+        assertEquals(NotePageSyncTracker.LIGHT_FALLBACK_BG, imgLayout.background)
     }
 }

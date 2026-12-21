@@ -41,6 +41,7 @@ import com.xnotes.core.infinite.GlowSpec
 import com.xnotes.core.infinite.InkPass
 import com.xnotes.core.infinite.ItemMesher
 import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageData
@@ -56,6 +57,7 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextStyle
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextMeasurer
@@ -339,7 +341,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             if (!pushVectorImage(item)) scene.upsertImage(item, item.paintBounds())
             return
         }
-        val meshed = ItemMesher.mesh(item)
+        val meshed = ItemMesher.mesh(item, darkInk = inkDisplaysDark)
         if (meshed == null || meshed.isEmpty) {
             scene.remove(item)
             return
@@ -732,7 +734,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             val period = spacing * com.xnotes.core.infinite.BackgroundPattern.levelMultiplier(spacing, res)
             com.xnotes.core.model.paintPagePattern(r, bg.pattern, bg.patternColor, period, bounds, bounds)
         }
-        for (item in items) item.paint(r)
+        val inkR = if (AdaptiveColor.isDarkPaper(view.paperColor)) DarkInkRenderer(r) else r
+        for (item in items) item.paint(inkR)
         return surface.bitmap
     }
 
@@ -1106,6 +1109,25 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (marked != interaction.connecting) publishOverlay()
     }
 
+    /** Whether the canvas's effective paper is dark, so canonical light-paper ink displays inverted. */
+    var inkDisplaysDark by mutableStateOf(false)
+        private set
+
+    private var meshedDarkInk = false
+
+    private fun syncPaperDarkness(rebuildIfChanged: Boolean = true) {
+        val dark = AdaptiveColor.isDarkPaper(view.paperColor)
+        inkDisplaysDark = dark
+        if (rebuildIfChanged && dark != meshedDarkInk) {
+            meshedDarkInk = dark
+            rebuildScene()
+            view.publish()
+        }
+    }
+
+    override val hostDarkInk: Boolean get() = inkDisplaysDark
+    override val colorDropDarkInk: Boolean get() = inkDisplaysDark
+
     override val hostToolbarColors: List<Rgba> get() = toolbarColors
     override val hostActiveColorIndex: Int get() = activeColorIndex
     override val hostRecentColors: List<Rgba> get() = recentsWith(recentColors, toolbarColors)
@@ -1252,7 +1274,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     var onColorRemembered: ((Rgba) -> Unit)? = null
 
     /** The toolbar's swatches and recents, handed over by the host so both surfaces share them. */
-    var toolbarColors by mutableStateOf(InkPalette.dark)
+    var toolbarColors by mutableStateOf(InkPalette.light)
     var activeColorIndex by mutableStateOf(0)
     var recentColors by mutableStateOf<List<Rgba>>(emptyList())
     var toolbarColorCount by mutableStateOf(5)
@@ -1358,7 +1380,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (ribbon == null || !stroke.wetCacheable) {
             endFrontInk()
             forgetWetStroke()
-            val meshed = ItemMesher.mesh(stroke) ?: return
+            val meshed = ItemMesher.mesh(stroke, darkInk = inkDisplaysDark) ?: return
             // Every run, not just the first: a neon stroke is a halo, a lit body and a white core,
             // and keeping only one of them left the wet stroke invisible until the pen lifted.
             scene.setWetParts(meshed.parts, meshed.bounds)
@@ -1376,7 +1398,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val settled = ribbon.settledCount
         if (settled - wetMeshed >= runPoints) {
             val from = (wetMeshed - 1).coerceAtLeast(0)
-            ItemMesher.meshRun(stroke, ribbon, from, settled - from, wetArc)?.let {
+            ItemMesher.meshRun(stroke, ribbon, from, settled - from, wetArc, darkInk = inkDisplaysDark)?.let {
                 if (frontInk) pad.appendRun(listOf(it)) else scene.appendWetRun(listOf(it), bounds)
             }
             for (k in from + 1 until settled) {
@@ -1385,7 +1407,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             wetMeshed = settled
         }
         val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
-        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, wetArc)
+        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, wetArc, darkInk = inkDisplaysDark)
         val parts = if (tail == null) emptyList() else listOf(tail)
         if (!frontDecided) decideFrontInk(stroke, parts)
         wetTail = parts
@@ -1560,7 +1582,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         var bounds: Rect? = null
         // A shape or connector being drawn sits under the chrome, in the same buffer.
         pendingItem?.let { item ->
-            ItemMesher.mesh(item)?.let { m ->
+            ItemMesher.mesh(item, darkInk = inkDisplaysDark)?.let { m ->
                 parts += m.parts
                 bounds = m.bounds
             }
@@ -2026,7 +2048,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
      * batch costs an upload a frame instead of a tessellation.
      */
     private fun holdEphemeral(stroke: Stroke) {
-        val meshed = ItemMesher.mesh(stroke)
+        val meshed = ItemMesher.mesh(stroke, darkInk = inkDisplaysDark)
         if (meshed == null || meshed.isEmpty) {
             scene.setWetParts(emptyList(), Rect(0.0, 0.0, 0.0, 0.0))
             view.publish()
@@ -2233,6 +2255,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         this.palette = palette
         view.paperColor = document.background.paperColor ?: palette.paper
         view.accent = palette.accent
+        syncPaperDarkness()
         // The pills are meshed in the accent, so a new one means new triangles for each.
         val look = com.xnotes.core.model.AudioLook.current
         if (look != meshedAudioLook) {
@@ -2265,7 +2288,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         history.clear()
         interaction.resetGestureState()
         view.background = next.background
-        view.paperColor = next.background.paperColor ?: view.paperColor
+        view.paperColor = next.background.paperColor ?: palette?.paper ?: view.paperColor
+        syncPaperDarkness(rebuildIfChanged = false)
+        meshedDarkInk = inkDisplaysDark
         rebuildScene()
         appliedInitialView = false
         applyInitialView()
@@ -2372,7 +2397,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     fun setBackground(background: CanvasBackground) {
         document.background = background
         view.background = background
-        view.paperColor = background.paperColor ?: view.paperColor
+        view.paperColor = background.paperColor ?: palette?.paper ?: view.paperColor
+        syncPaperDarkness()
         markDirty()
     }
 

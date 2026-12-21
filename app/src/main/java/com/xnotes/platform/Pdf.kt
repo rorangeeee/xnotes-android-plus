@@ -19,6 +19,7 @@ import com.xnotes.R
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
@@ -32,6 +33,7 @@ import com.xnotes.core.model.displayMarkup
 import com.xnotes.core.model.insets
 import com.xnotes.core.model.sourceHeight
 import com.xnotes.core.model.sourceWidth
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.Mark
 import com.xnotes.core.pal.Renderer
@@ -531,7 +533,8 @@ object PdfExporter {
             cs.addRect(0f, 0f, wPts, hPts)
             cs.fill()
             if (ctx.tags != null) cs.appendRawCommands("EMC\n")
-            paintItems(cs, ctx, pdfPage, page, frame, footprintOf(page, ins), paintRuling, flow)
+            val darkInk = AdaptiveColor.isDarkPaper(paper)
+            paintItems(cs, ctx, pdfPage, page, frame, footprintOf(page, ins), paintRuling, flow, darkInk = darkInk)
         }
         PdfMarkups.write(ctx, pdfPage, page.markups, frame)
         return frame
@@ -541,26 +544,38 @@ object PdfExporter {
      * Draw a page's ruling (behind ink), the flow text, then its items in z-order, where [frame] puts
      * them; [cover] is its paper. A PDF page, drawn already, first gets [paper] round it.
      */
-    private fun paintItems(cs: PDPageContentStream, ctx: PdfExportContext, pdfPage: PDPage, page: Page, frame: PageFrame, cover: Rect, paintRuling: (Page, Renderer) -> Unit, flow: FlowExport, paper: Rgba? = null) {
+    private fun paintItems(
+        cs: PDPageContentStream,
+        ctx: PdfExportContext,
+        pdfPage: PDPage,
+        page: Page,
+        frame: PageFrame,
+        cover: Rect,
+        paintRuling: (Page, Renderer) -> Unit,
+        flow: FlowExport,
+        paper: Rgba? = null,
+        darkInk: Boolean = false,
+    ) {
         val renderer = PdfBoxRenderer(cs, ctx, pdfPage, frame.ox, frame.oy, frame.s, frame.turn)
+        val inkRenderer: Renderer = if (darkInk) DarkInkRenderer(renderer) else renderer
         renderer.beginMark(Mark.Decoration)
         if (paper != null) fillPaper(renderer, page, cover, paper)
         paintRuling(page, renderer) // page ruling sits behind the ink
         renderer.endMark()
         PageLayers.paint(page.items.forExport(), {
-            flow.paint(page, renderer, cover, tagged = ctx.tags != null)
+            flow.paint(page, inkRenderer, cover, tagged = ctx.tags != null)
             for (link in flow.links(page)) renderer.addFlowLink(link)
         }) { item ->
             renderer.beginMark(PdfTags.markOf(item))
             if (PdfItemRaster.needsRaster(item)) {
-                PdfItemRaster.item(item, cover)?.let { raster ->
+                PdfItemRaster.item(item, cover, darkInk = darkInk)?.let { raster ->
                     renderer.drawItemBitmap(raster.bmp, raster.rect)
                     raster.bmp.recycle()
                 }
-                if (item is ShapeItem) item.paintLabel(renderer)
-                if (item is ConnectorItem) item.paintLabel(renderer)
+                if (item is ShapeItem) item.paintLabel(inkRenderer)
+                if (item is ConnectorItem) item.paintLabel(inkRenderer)
             } else {
-                item.paint(renderer)
+                item.paint(inkRenderer)
             }
             renderer.endMark()
         }
@@ -633,7 +648,8 @@ object PdfExporter {
                 val info = PdfDocument.PageInfo.Builder(wPts, hPts, index + 1).create()
                 val pdfPage = pdf.startPage(info)
                 val canvas = pdfPage.canvas
-                canvas.drawColor(paperColor(page).toArgb())
+                val paper = paperColor(page)
+                canvas.drawColor(paper.toArgb())
                 canvas.scale(scale, scale)
                 canvas.translate(-cover.left.toFloat(), -cover.top.toFloat())
 
@@ -643,6 +659,8 @@ object PdfExporter {
                 val sw = page.sourceWidth
                 val sh = page.sourceHeight
                 val bg = if (src != null && source != null) source.renderPage(src, sw.toInt(), sh.toInt(), markups = page.markups) else null
+                val darkInk = AdaptiveColor.isDarkPage(bg != null, paper, pdfInvert = 0)
+                val inkRenderer: Renderer = if (darkInk) DarkInkRenderer(renderer) else renderer
                 if (bg != null) {
                     if (page.rooms.isEmpty()) {
                         canvas.drawBitmap(bg.bitmap, null, RectF(0f, 0f, page.width.toFloat(), page.height.toFloat()), bitmapPaint)
@@ -651,10 +669,10 @@ object PdfExporter {
                     }
                     bg.recycle()
                 } else {
-                    MarkupPainter.paint(renderer, page.markups, doc.dpi / 72.0) // on bare paper, beneath the ruling
+                    MarkupPainter.paint(inkRenderer, page.markups, doc.dpi / 72.0) // on bare paper, beneath the ruling
                 }
                 paintRuling(page, renderer) // ruling behind ink
-                PageLayers.paint(page.items.forExport(), { flow.paint(page, renderer, cover) }) { it.paint(renderer) }
+                PageLayers.paint(page.items.forExport(), { flow.paint(page, inkRenderer, cover) }) { it.paint(inkRenderer) }
                 pdf.finishPage(pdfPage)
                 PdfItemRaster.releaseInkGeometry(page.items)
                 onProgress(index + 1, total)

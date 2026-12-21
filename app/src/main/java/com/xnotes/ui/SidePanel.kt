@@ -126,9 +126,9 @@ private fun shownTabs(editor: Editor): List<SidePanelTab> =
 @Composable
 fun SidePanel(
     editor: Editor,
-    onSharePages: (indices: List<Int>, asPdf: Boolean) -> Unit = { _, _ -> },
-    onSavePagesAsPdf: (indices: List<Int>) -> Unit = {},
-    onSavePagesAsImages: (indices: List<Int>) -> Unit = {},
+    onSharePages: (indices: List<Int>, asPdf: Boolean, dark: Boolean) -> Unit = { _, _, _ -> },
+    onSavePagesAsPdf: (indices: List<Int>, dark: Boolean) -> Unit = { _, _ -> },
+    onSavePagesAsImages: (indices: List<Int>, dark: Boolean) -> Unit = { _, _ -> },
     onInsertPdf: (after: Int) -> Unit = {},
     onImportTemplate: () -> Unit = {},
     onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit = {},
@@ -273,9 +273,9 @@ private fun RowScope.PanelTab(editor: Editor, tab: SidePanelTab, icon: ImageVect
 @Composable
 private fun PagesTab(
     editor: Editor,
-    onSharePages: (List<Int>, Boolean) -> Unit,
-    onSavePagesAsPdf: (List<Int>) -> Unit,
-    onSavePagesAsImages: (List<Int>) -> Unit,
+    onSharePages: (List<Int>, Boolean, Boolean) -> Unit,
+    onSavePagesAsPdf: (List<Int>, Boolean) -> Unit,
+    onSavePagesAsImages: (List<Int>, Boolean) -> Unit,
     onInsertPdf: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
@@ -553,9 +553,9 @@ private fun PageThumb(
     /** The note is read-only: a tap turns to the page and that is all. */
     reading: Boolean,
     rowModifier: Modifier,
-    onSharePages: (List<Int>, Boolean) -> Unit,
-    onSavePagesAsPdf: (List<Int>) -> Unit,
-    onSavePagesAsImages: (List<Int>) -> Unit,
+    onSharePages: (List<Int>, Boolean, Boolean) -> Unit,
+    onSavePagesAsPdf: (List<Int>, Boolean) -> Unit,
+    onSavePagesAsImages: (List<Int>, Boolean) -> Unit,
     onInsertPdf: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
@@ -684,9 +684,9 @@ private fun PageContextMenu(
     onDismiss: () -> Unit,
     onPageSize: () -> Unit,
     onExtract: (move: Boolean) -> Unit,
-    onSharePages: (List<Int>, Boolean) -> Unit,
-    onSavePagesAsPdf: (List<Int>) -> Unit,
-    onSavePagesAsImages: (List<Int>) -> Unit,
+    onSharePages: (List<Int>, Boolean, Boolean) -> Unit,
+    onSavePagesAsPdf: (List<Int>, Boolean) -> Unit,
+    onSavePagesAsImages: (List<Int>, Boolean) -> Unit,
     onInsertPdf: (Int) -> Unit,
     onPickCover: () -> Unit,
 ) {
@@ -697,13 +697,19 @@ private fun PageContextMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         when (sub) {
             MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> onDismiss(); editor.rotatePages(one, turns) }
-            MENU_SHARE, MENU_SAVE -> PageFormatRows(sub == MENU_SHARE, { sub = MENU_MAIN }) { image ->
+            MENU_SHARE, MENU_SAVE -> PageFormatRows(
+                share = sub == MENU_SHARE,
+                exportDark = editor.exportDarkMode,
+                onExportDarkChange = { editor.exportDarkMode = it },
+                onBack = { sub = MENU_MAIN },
+            ) { image ->
                 val saving = sub == MENU_SAVE
+                val dark = editor.exportDarkMode
                 onDismiss()
                 when {
-                    saving && image -> onSavePagesAsImages(one)
-                    saving -> onSavePagesAsPdf(one)
-                    else -> onSharePages(one, !image)
+                    saving && image -> onSavePagesAsImages(one, dark)
+                    saving -> onSavePagesAsPdf(one, dark)
+                    else -> onSharePages(one, !image, dark)
                 }
             }
             else -> {
@@ -754,13 +760,39 @@ private fun ExtractDialog(editor: Editor, indices: List<Int>, move: Boolean, onD
     }
 }
 
-/** A Share or Save as sub-page: its back row, then Image (PNG) and PDF; [onPick] says which. */
+/** A Share or Save as sub-page: its back row, Image (PNG), PDF, and a light/dark background toggle; [onPick] says which format. */
 @Composable
-private fun PageFormatRows(share: Boolean, onBack: () -> Unit, onPick: (image: Boolean) -> Unit) {
+private fun PageFormatRows(
+    share: Boolean,
+    exportDark: Boolean,
+    onExportDarkChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onPick: (image: Boolean) -> Unit,
+) {
     val palette = LocalPalette.current
     MenuBack(stringResource(if (share) R.string.back_share_as else R.string.back_save_as), onBack)
     MenuItem(stringResource(R.string.image_png), XnotesIcons.image, onClick = { onPick(true) })
     MenuItem("PDF", XnotesIcons.pdfFile, onClick = { onPick(false) })
+    MenuDivider()
+    Column(
+        Modifier
+            .width(208.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            stringResource(R.string.export_background),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        PanelSegmented(
+            options = listOf(stringResource(R.string.theme_light), stringResource(R.string.theme_dark)),
+            selected = if (exportDark) 1 else 0,
+            onSelect = { onExportDarkChange(it == 1) },
+            height = 30.dp,
+        )
+    }
 }
 
 /**
@@ -771,9 +803,9 @@ private fun PageFormatRows(share: Boolean, onBack: () -> Unit, onPick: (image: B
 @Composable
 private fun PageSelectionBar(
     editor: Editor,
-    onSharePages: (List<Int>, Boolean) -> Unit,
-    onSavePagesAsPdf: (List<Int>) -> Unit,
-    onSavePagesAsImages: (List<Int>) -> Unit,
+    onSharePages: (List<Int>, Boolean, Boolean) -> Unit,
+    onSavePagesAsPdf: (List<Int>, Boolean) -> Unit,
+    onSavePagesAsImages: (List<Int>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -817,9 +849,9 @@ private fun tabular(): TextStyle = LocalTextStyle.current.copy(fontFeatureSettin
 @Composable
 private fun PageSelectionMore(
     editor: Editor,
-    onSharePages: (List<Int>, Boolean) -> Unit,
-    onSavePagesAsPdf: (List<Int>) -> Unit,
-    onSavePagesAsImages: (List<Int>) -> Unit,
+    onSharePages: (List<Int>, Boolean, Boolean) -> Unit,
+    onSavePagesAsPdf: (List<Int>, Boolean) -> Unit,
+    onSavePagesAsImages: (List<Int>, Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
     var open by remember { mutableStateOf(false) }
@@ -837,14 +869,20 @@ private fun PageSelectionMore(
         DropdownMenu(expanded = open, onDismissRequest = { close() }) {
             when (sub) {
                 MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> close(); editor.rotatePages(editor.selectedPageIndices(), turns) }
-                MENU_SHARE, MENU_SAVE -> PageFormatRows(sub == MENU_SHARE, { sub = MENU_MAIN }) { image ->
+                MENU_SHARE, MENU_SAVE -> PageFormatRows(
+                    share = sub == MENU_SHARE,
+                    exportDark = editor.exportDarkMode,
+                    onExportDarkChange = { editor.exportDarkMode = it },
+                    onBack = { sub = MENU_MAIN },
+                ) { image ->
                     val picked = editor.selectedPageIndices()
                     val saving = sub == MENU_SAVE
+                    val dark = editor.exportDarkMode
                     close()
                     when {
-                        saving && image -> onSavePagesAsImages(picked)
-                        saving -> onSavePagesAsPdf(picked)
-                        else -> onSharePages(picked, !image)
+                        saving && image -> onSavePagesAsImages(picked, dark)
+                        saving -> onSavePagesAsPdf(picked, dark)
+                        else -> onSharePages(picked, !image, dark)
                     }
                 }
                 else -> {

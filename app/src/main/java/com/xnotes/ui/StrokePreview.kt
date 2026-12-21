@@ -25,8 +25,10 @@ import androidx.compose.ui.unit.dp
 import com.xnotes.R
 import com.xnotes.canvas.InteractionController
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.pal.DarkInkRenderer
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.stroke.Sample
@@ -109,7 +111,8 @@ private object StrokeSample {
             straight = straight,
             smoothScale = InteractionController.smoothScaleFor(s),
         )
-        stroke.paint(r)
+        val inkR = if (AdaptiveColor.isDarkPaper(paper)) DarkInkRenderer(r) else r
+        stroke.paint(inkR)
         return surface.bitmap.asImageBitmap()
     }
 

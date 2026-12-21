@@ -419,6 +419,8 @@ private fun EditorScreen(
     var exportCancel by remember { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     // The pane whose page indices await a SAF "Save as" destination (side-panel page export).
     var pendingExportPages by remember { mutableStateOf<PendingPages?>(null) }
+    // Pending whole-note / batch PDF export waiting on the Light/Dark background dialog.
+    var pendingPdfExportAction by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
     val scope = rememberCoroutineScope()
     val resolver = context.contentResolver
     val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -491,7 +493,7 @@ private fun EditorScreen(
         if (uri == null || pending == null || root == null) return
         pending.onStarted()
         scope.launch {
-            val r = editor.exportPdfsAsync(root, pending.picked, uri.toString())
+            val r = editor.exportPdfsAsync(root, pending.picked, uri.toString(), dark = pending.dark)
             when {
                 r.cancelled -> null
                 r.found == 0 -> context.getString(R.string.no_notes_to_export)
@@ -525,7 +527,7 @@ private fun EditorScreen(
         if (uri != null && pending != null && index != null) {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 val ok = runCatching {
-                    val png = pending.editor.pageImagePng(index) ?: return@runCatching false
+                    val png = pending.editor.pageImagePng(index, dark = pending.dark) ?: return@runCatching false
                     resolver.openOutputStream(uri)?.use { it.write(png) } != null
                 }.getOrDefault(false)
                 if (!ok) editor.message = context.getString(R.string.err_save_image)
@@ -547,7 +549,7 @@ private fun EditorScreen(
                     )
                     var n = 0
                     for (index in pending.pages) {
-                        val png = pending.editor.pageImagePng(index) ?: continue
+                        val png = pending.editor.pageImagePng(index, dark = pending.dark) ?: continue
                         val name = "%s-p%02d.png".format(stem, index + 1)
                         val file = android.provider.DocumentsContract.createDocument(resolver, parent, "image/png", name) ?: continue
                         resolver.openOutputStream(file)?.use { it.write(png) }
@@ -913,7 +915,7 @@ private fun EditorScreen(
         }
     }
 
-    fun shareFile(uriStr: String, asPdf: Boolean) {
+    fun shareFile(uriStr: String, asPdf: Boolean, dark: Boolean = false) {
         val stem = stemOf(uriStr)
         // A PDF goes out as the file it is, its pages drawn again first when they are behind its note.
         if (kindOf(uriStr) == com.xnotes.core.util.DocumentKind.PDF) {
@@ -934,7 +936,7 @@ private fun EditorScreen(
         if (asPdf) {
             // Render with progress, then share the finished PDF (writes into cache/share for FileProvider).
             runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
-                render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel) },
+                render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, dark = dark) },
                 onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
         } else {
             // Sharing the bundle itself is just a fast byte copy — no render, no dialog needed. It
@@ -986,12 +988,12 @@ private fun EditorScreen(
     }
 
     // Share the selected side-panel pages: as one PDF, or as one/many PNGs (ACTION_SEND_MULTIPLE).
-    fun sharePages(from: Editor, pages: List<Int>, asPdf: Boolean) {
+    fun sharePages(from: Editor, pages: List<Int>, asPdf: Boolean, dark: Boolean) {
         if (pages.isEmpty()) return
         val stem = from.title
         if (asPdf) {
             runPdfExport(stem, shareDir = true,
-                render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel) },
+                render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, dark = dark) },
                 onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_pages) } })
             return
         }
@@ -1002,7 +1004,7 @@ private fun EditorScreen(
                 dir.listFiles()?.forEach { it.delete() }
                 val uris = ArrayList<Uri>()
                 for (index in pages) {
-                    val png = from.pageImagePng(index) ?: continue
+                    val png = from.pageImagePng(index, dark = dark) ?: continue
                     val file = java.io.File(dir, "%s-p%02d.png".format(stem, index + 1))
                     java.io.FileOutputStream(file).use { it.write(png) }
                     uris.add(androidx.core.content.FileProvider.getUriForFile(context, auth, file))
@@ -1019,17 +1021,17 @@ private fun EditorScreen(
         }
     }
 
-    fun savePagesAsPdf(from: Editor, pages: List<Int>) {
+    fun savePagesAsPdf(from: Editor, pages: List<Int>, dark: Boolean) {
         if (pages.isEmpty()) return
         runPdfExport(from.title, shareDir = false,
-            render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel) },
+            render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, dark = dark) },
             onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
     }
 
     // One page -> a single PNG (CreateDocument); several -> a folder the user picks (one PNG per page).
-    fun savePagesAsImages(from: Editor, pages: List<Int>) {
+    fun savePagesAsImages(from: Editor, pages: List<Int>, dark: Boolean) {
         if (pages.isEmpty()) return
-        pendingExportPages = PendingPages(from, pages)
+        pendingExportPages = PendingPages(from, pages, dark)
         if (pages.size == 1) savePageImageLauncher.launch("%s-p%02d.png".format(from.title, pages[0] + 1))
         else savePagesImagesTreeLauncher.launch(null)
     }
@@ -1043,9 +1045,11 @@ private fun EditorScreen(
             saveAs = { launchSaveAs(editor.active) },
             exportPdf = {
                 val from = editor.active
-                runPdfExport(from.title, shareDir = false,
-                    render = { o, prog, cancel -> from.exportPdf(o, prog, cancel) },
-                    onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                pendingPdfExportAction = { dark ->
+                    runPdfExport(from.title, shareDir = false,
+                        render = { o, prog, cancel -> from.exportPdf(o, prog, cancel, dark = dark) },
+                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                }
             },
             preferences = { backstageView = com.xnotes.ui.BackstageView.PREFERENCES; goHome() },
             fullscreen = onToggleFullscreen,
@@ -1125,9 +1129,11 @@ private fun EditorScreen(
                 },
                 onSaveCopyFile = { uri -> pendingSaveCopyUri = uri; saveCopyLauncher.launch("${stemOf(uri)}${kindOf(uri).suffix}") },
                 onExportFilePdf = { uri ->
-                    runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
-                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
-                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                    pendingPdfExportAction = { dark ->
+                        runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                            render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, dark = dark) },
+                            onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                    }
                 },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },
@@ -1140,10 +1146,12 @@ private fun EditorScreen(
                     }
                 },
                 onExportPdfs = { picked, name, onStarted ->
-                    pendingPdfs = PendingPdfs(picked, onStarted)
-                    val lone = com.xnotes.ui.lonePdf(picked)
-                    if (lone != null) exportPdfLauncher.launch("${com.xnotes.core.util.DocumentKind.stripSuffix(lone.name)}.pdf")
-                    else exportZipLauncher.launch("$name.zip")
+                    pendingPdfExportAction = { dark ->
+                        pendingPdfs = PendingPdfs(picked, dark, onStarted)
+                        val lone = com.xnotes.ui.lonePdf(picked)
+                        if (lone != null) exportPdfLauncher.launch("${com.xnotes.core.util.DocumentKind.stripSuffix(lone.name)}.pdf")
+                        else exportZipLauncher.launch("$name.zip")
+                    }
                 },
                 onImportTemplate = { importTemplateLauncher.launch(arrayOf("*/*")) },
                 onTemplateFromImage = { kind ->
@@ -1242,9 +1250,9 @@ private fun EditorScreen(
                     pendingTemplateKind = kind
                     templateFromImageLauncher.launch(arrayOf("image/*"))
                 },
-                onSharePages = { pane, pages, asPdf -> sharePages(pane, pages, asPdf) },
-                onSavePagesAsPdf = { pane, pages -> savePagesAsPdf(pane, pages) },
-                onSavePagesAsImages = { pane, pages -> savePagesAsImages(pane, pages) },
+                onSharePages = { pane, pages, asPdf, dark -> sharePages(pane, pages, asPdf, dark) },
+                onSavePagesAsPdf = { pane, pages, dark -> savePagesAsPdf(pane, pages, dark) },
+                onSavePagesAsImages = { pane, pages, dark -> savePagesAsImages(pane, pages, dark) },
                 onInsertPdf = { pane, after ->
                     pendingPdfInsert = PendingPdfInsert(pane, after)
                     insertPdfLauncher.launch(arrayOf("application/pdf"))
@@ -1324,7 +1332,12 @@ private fun EditorScreen(
         val shareSuffix = remember(shareUri) {
             shareUri?.let { kindOf(it).suffix } ?: com.xnotes.core.util.DocumentKind.NOTE.suffix
         }
-        val share = { asPdf: Boolean -> showShareChooser = false; pendingShareUri = null; shareUri?.let { shareFile(it, asPdf) } }
+        val share = { asPdf: Boolean ->
+            val dark = editor.exportDarkMode
+            showShareChooser = false
+            pendingShareUri = null
+            shareUri?.let { shareFile(it, asPdf, dark) }
+        }
         com.xnotes.ui.SheetDialog(
             title = stringResource(R.string.share_note),
             onDismiss = { showShareChooser = false; pendingShareUri = null },
@@ -1334,9 +1347,58 @@ private fun EditorScreen(
                     DialogButton(stringResource(R.string.file_of_kind, shareSuffix), com.xnotes.ui.ButtonKind.CHOICE) { share(false) }
                     DialogButton("PDF", com.xnotes.ui.ButtonKind.CHOICE) { share(true) }
                 }
+                androidx.compose.foundation.layout.Column(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.export_background),
+                        color = com.xnotes.ui.theme.LocalPalette.current.textDim.toComposeColor(),
+                        fontSize = 12.sp,
+                    )
+                    com.xnotes.ui.PanelSegmented(
+                        options = listOf(stringResource(R.string.theme_light), stringResource(R.string.theme_dark)),
+                        selected = if (editor.exportDarkMode) 1 else 0,
+                        onSelect = { editor.exportDarkMode = it == 1 },
+                        height = 32.dp,
+                    )
+                }
                 com.xnotes.ui.SheetButton(stringResource(R.string.cancel), Modifier.fillMaxWidth()) { showShareChooser = false; pendingShareUri = null }
             },
         )
+    }
+    pendingPdfExportAction?.let { action ->
+        com.xnotes.ui.SheetDialog(
+            title = stringResource(R.string.export_pdf_action),
+            onDismiss = { pendingPdfExportAction = null },
+            foot = {
+                com.xnotes.ui.ConfirmButtons(
+                    stringResource(R.string.export_action),
+                    onCancel = { pendingPdfExportAction = null },
+                ) {
+                    val dark = editor.exportDarkMode
+                    pendingPdfExportAction = null
+                    action(dark)
+                }
+            },
+        ) {
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    stringResource(R.string.export_background),
+                    color = com.xnotes.ui.theme.LocalPalette.current.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                )
+                com.xnotes.ui.PanelSegmented(
+                    options = listOf(stringResource(R.string.theme_light), stringResource(R.string.theme_dark)),
+                    selected = if (editor.exportDarkMode) 1 else 0,
+                    onSelect = { editor.exportDarkMode = it == 1 },
+                    height = 34.dp,
+                )
+            }
+        }
     }
     pendingBackup?.let { backup ->
         com.xnotes.ui.SheetDialog(
@@ -1445,13 +1507,13 @@ private class GuardRequest(val editor: Editor, val action: () -> Unit)
 private class PendingInsert(val editor: Editor, val at: com.xnotes.core.geometry.Pt?)
 
 /** Side-panel pages of [editor] waiting on a SAF "Save as" destination. */
-private class PendingPages(val editor: Editor, val pages: List<Int>)
+private class PendingPages(val editor: Editor, val pages: List<Int>, val dark: Boolean)
 
 /** A side-panel "Insert PDF" waiting on the picker: the pane, and the page its pages go after. */
 private class PendingPdfInsert(val editor: Editor, val after: Int)
 
 /** Explorer picks waiting on the file their PDFs go to; [onStarted] runs once one is chosen. */
-private class PendingPdfs(val picked: List<com.xnotes.ui.BrowseEntry>, val onStarted: () -> Unit)
+private class PendingPdfs(val picked: List<com.xnotes.ui.BrowseEntry>, val dark: Boolean, val onStarted: () -> Unit)
 
 /**
  * A running PDF export's progress: [done] of [total], and what those are. [counting] exists because
@@ -1519,9 +1581,9 @@ private class PaneActions(
     val onOpenFile: (Editor, String) -> Unit,
     val onImportTemplate: () -> Unit,
     val onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit,
-    val onSharePages: (Editor, List<Int>, Boolean) -> Unit,
-    val onSavePagesAsPdf: (Editor, List<Int>) -> Unit,
-    val onSavePagesAsImages: (Editor, List<Int>) -> Unit,
+    val onSharePages: (Editor, List<Int>, Boolean, Boolean) -> Unit,
+    val onSavePagesAsPdf: (Editor, List<Int>, Boolean) -> Unit,
+    val onSavePagesAsImages: (Editor, List<Int>, Boolean) -> Unit,
     val onInsertPdf: (Editor, Int) -> Unit,
 )
 
@@ -1837,9 +1899,9 @@ private fun EditorPane(
                     val panel: @Composable (Modifier) -> Unit = { m ->
                         com.xnotes.ui.SidePanel(
                             editor,
-                            onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
-                            onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
-                            onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
+                            onSharePages = { pages, asPdf, dark -> actions.onSharePages(editor, pages, asPdf, dark) },
+                            onSavePagesAsPdf = { pages, dark -> actions.onSavePagesAsPdf(editor, pages, dark) },
+                            onSavePagesAsImages = { pages, dark -> actions.onSavePagesAsImages(editor, pages, dark) },
                             onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
                             onImportTemplate = actions.onImportTemplate,
                             onTemplateFromImage = actions.onTemplateFromImage,

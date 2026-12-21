@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.model.AdaptiveColor
 import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.Rgba
 import com.xnotes.ui.theme.LocalPalette
@@ -29,14 +30,14 @@ private const val FIRST_BORDER = 1.5
  * corner roundness. [onChange] hears every move; its flag is true while a slider is still dragged.
  */
 @Composable
-internal fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxStyle, preview: Boolean) -> Unit) {
-    val ink = LocalPalette.current.text
+internal fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, darkInk: Boolean = false, onChange: (BoxStyle, preview: Boolean) -> Unit) {
+    val ink = AdaptiveColor.LIGHT_DEFAULT_TEXT
     val none = stringResource(R.string.none)
     MenuCard(buildList<MenuGroup> {
         add {
             MenuRow(stringResource(R.string.box_fill)) {
-                ColorOrNone(none, style.fill, FIRST_FILL, onChange = { onChange(style.copy(fill = it), false) }) { d, p ->
-                    ColorPickerPopup(style.fill ?: FIRST_FILL, recents, d, p)
+                ColorOrNone(none, style.fill, FIRST_FILL, onChange = { onChange(style.copy(fill = it), false) }, darkInk = darkInk) { d, p ->
+                    ColorPickerPopup(style.fill ?: FIRST_FILL, recents, d, p, darkInk = darkInk)
                 }
             }
         }
@@ -46,7 +47,8 @@ internal fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxSt
                     none, style.border.takeIf { style.outlined }, style.border ?: ink,
                     // A colour with no thickness would show nothing, so the first pick brings a thin line.
                     onChange = { onChange(style.copy(border = it, borderWidth = if (it == null || style.borderWidth > 0.0) style.borderWidth else FIRST_BORDER), false) },
-                ) { d, p -> ColorPickerPopup(style.border ?: ink, recents, d, p) }
+                    darkInk = darkInk,
+                ) { d, p -> ColorPickerPopup(style.border ?: ink, recents, d, p, darkInk = darkInk) }
             }
         }
         add {
@@ -91,14 +93,16 @@ internal fun TextBoxConfigPopup(editor: Editor, onDismiss: () -> Unit) {
                 }
             }
             add {
+                val dark = editor.inkDisplaysDark
+                val fallback = AdaptiveColor.LIGHT_DEFAULT_TEXT
                 MenuRow(stringResource(R.string.colour)) {
-                    ColorOrNone(stringResource(R.string.auto), d.color, palette.text, onChange = { editor.saveBoxDefaults(d.copy(color = it)) }) { dismiss, pick ->
-                        ColorPickerPopup(d.color ?: palette.text, editor.recentColors, dismiss, pick)
+                    ColorOrNone(stringResource(R.string.auto), d.color, fallback, onChange = { editor.saveBoxDefaults(d.copy(color = it)) }, darkInk = dark) { dismiss, pick ->
+                        ColorPickerPopup(d.color ?: fallback, editor.recentColors, dismiss, pick, darkInk = dark)
                     }
                 }
             }
         })
-        BoxStyleCard(d.box, editor.recentColors) { style, _ -> editor.saveBoxDefaults(d.copy(box = style)) }
+        BoxStyleCard(d.box, editor.recentColors, darkInk = editor.inkDisplaysDark) { style, _ -> editor.saveBoxDefaults(d.copy(box = style)) }
     }
 }
 
@@ -113,7 +117,7 @@ internal fun BoxStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) {
         onDismiss()
     }
     ToolMenu(stringResource(R.string.box_style), close, focusable = false) {
-        BoxStyleCard(style, host.hostRecentColors) { next, preview ->
+        BoxStyleCard(style, host.hostRecentColors, darkInk = host.hostDarkInk) { next, preview ->
             style = next
             host.setSelectedBoxStyle(next, preview)
         }
