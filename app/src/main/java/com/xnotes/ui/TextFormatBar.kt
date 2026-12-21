@@ -1,5 +1,11 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,65 +98,71 @@ fun TextFormatBar(editor: Editor) {
     editor.contentVersion
     // A text box gets the same strip, less what a box does not hold.
     val box = editor.boxBar
-    if ((editor.tool != Tool.TEXT && !box) || editor.editingField != null) return
-    val palette = LocalPalette.current
-    val style = editor.flowCaretStyle()
-    val para = editor.flowCaretParagraph()
-    val inCell = para?.table != null
+    val shown = (editor.tool == Tool.TEXT || box) && editor.editingField == null
     var tableDialog by remember { mutableStateOf(false) }
-    // Docked, the strip fills the bottom edge; floating, a pill only as long as its controls.
-    val floating = LocalToolbarLook.current.floating
-    val frame = if (floating) Modifier.barPill() else Modifier.fillMaxWidth().background(palette.panel.toComposeColor()).dockedEdge(ToolbarPosition.TOP)
+    AnimatedVisibility(
+        visible = shown,
+        enter = slideInVertically(tween(220, easing = EaseEmphasizedDecelerate)) { it / 2 } + fadeIn(tween(180, easing = EaseSmoothOut)),
+        exit = slideOutVertically(tween(160, easing = EaseEmphasizedAccelerate)) { it / 2 } + fadeOut(tween(120, easing = EaseEmphasizedAccelerate)),
+    ) {
+        val palette = LocalPalette.current
+        val style = editor.flowCaretStyle()
+        val para = editor.flowCaretParagraph()
+        val inCell = para?.table != null
+        // Docked, the strip fills the bottom edge; floating, a pill only as long as its controls.
+        val floating = LocalToolbarLook.current.floating
+        val frame = if (floating) Modifier.barPill() else Modifier.fillMaxWidth().background(palette.panel.toComposeColor()).dockedEdge(ToolbarPosition.TOP)
 
-    // The bar rides the bottom edge, so its tips open upward.
-    CompositionLocalProvider(LocalTipSide provides TipSide.ABOVE) {
-        Row(
-            modifier = Modifier
-                .height(48.dp)
-                .then(frame)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = if (floating) 4.dp else 0.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarIcon(Icons.Outlined.CheckBox, stringResource(R.string.checkbox_item), active = para?.list == ListKind.CHECK, enabled = !inCell) {
-                editor.flowToggleList(ListKind.CHECK)
-            }
-            BarDivider()
-            FontColorButton(editor, style.color)
-            HighlightButton(editor, style.highlight)
-            BarDivider()
-            FontFaceButton(editor, style.face)
-            SizeStepper(editor.flowShownSizePt()) { editor.flowAdjustSize(it) }
-            BarDivider()
-            BarIcon(Icons.Filled.FormatBold, stringResource(R.string.bold), active = style.bold, shortcut = Keys.BOLD) { editor.flowToggleBold() }
-            BarIcon(Icons.Filled.FormatItalic, stringResource(R.string.italic), active = style.italic, shortcut = Keys.ITALIC) { editor.flowToggleItalic() }
-            BarIcon(Icons.Filled.FormatUnderlined, stringResource(R.string.underline), active = style.underline, shortcut = Keys.UNDERLINE) { editor.flowToggleUnderline() }
-            BarIcon(Icons.Filled.FormatStrikethrough, stringResource(R.string.strikethrough), active = style.strike, shortcut = Keys.STRIKE) { editor.flowToggleStrike() }
-            BarDivider()
-            HeadingButton(editor, para?.headingLevel ?: 0, enabled = !inCell)
-            BarIcon(Icons.Filled.FormatListNumbered, stringResource(R.string.ordered_list), active = para?.list == ListKind.ORDERED, enabled = !inCell) {
-                editor.flowToggleList(ListKind.ORDERED)
-            }
-            BarIcon(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.bullet_list), active = para?.list == ListKind.BULLET, enabled = !inCell) {
-                editor.flowToggleList(ListKind.BULLET)
-            }
-            if (!box) CodeBlockButton(editor, para?.codeLang, enabled = !inCell)
-            BarIcon(Icons.Filled.Functions, stringResource(R.string.equation), active = style.math, enabled = editor.flowEditingActive) {
-                editor.flowToggleMath()
-            }
-            if (!box) {
-                BarIcon(Icons.Outlined.TableChart, stringResource(R.string.insert_table), enabled = editor.flowEditingActive && !inCell) {
-                    tableDialog = true
+        // The bar rides the bottom edge, so its tips open upward.
+        CompositionLocalProvider(LocalTipSide provides TipSide.ABOVE) {
+            Row(
+                modifier = Modifier
+                    .height(48.dp)
+                    .then(frame)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = if (floating) 4.dp else 0.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarIcon(Icons.Outlined.CheckBox, stringResource(R.string.checkbox_item), active = para?.list == ListKind.CHECK, enabled = !inCell) {
+                    editor.flowToggleList(ListKind.CHECK)
                 }
-            }
-            BarDivider()
-            BarIcon(alignIcon(para?.align ?: ParaAlign.LEFT), stringResource(R.string.alignment), active = para != null && para.align != ParaAlign.LEFT) {
-                editor.flowCycleAlign()
-            }
-            BarIcon(Icons.AutoMirrored.Filled.FormatIndentIncrease, stringResource(R.string.indent), enabled = !inCell, shortcut = Keys.INDENT) { editor.flowIndent(1) }
-            BarIcon(Icons.AutoMirrored.Filled.FormatIndentDecrease, stringResource(R.string.outdent), enabled = (para?.indent ?: 0) > 0, shortcut = Keys.OUTDENT) {
-                editor.flowIndent(-1)
+                BarDivider()
+                FontColorButton(editor, style.color)
+                HighlightButton(editor, style.highlight)
+                BarDivider()
+                FontFaceButton(editor, style.face)
+                SizeStepper(editor.flowShownSizePt()) { editor.flowAdjustSize(it) }
+                BarDivider()
+                BarIcon(Icons.Filled.FormatBold, stringResource(R.string.bold), active = style.bold, shortcut = Keys.BOLD) { editor.flowToggleBold() }
+                BarIcon(Icons.Filled.FormatItalic, stringResource(R.string.italic), active = style.italic, shortcut = Keys.ITALIC) { editor.flowToggleItalic() }
+                BarIcon(Icons.Filled.FormatUnderlined, stringResource(R.string.underline), active = style.underline, shortcut = Keys.UNDERLINE) { editor.flowToggleUnderline() }
+                BarIcon(Icons.Filled.FormatStrikethrough, stringResource(R.string.strikethrough), active = style.strike, shortcut = Keys.STRIKE) { editor.flowToggleStrike() }
+                BarDivider()
+                HeadingButton(editor, para?.headingLevel ?: 0, enabled = !inCell)
+                BarIcon(Icons.Filled.FormatListNumbered, stringResource(R.string.ordered_list), active = para?.list == ListKind.ORDERED, enabled = !inCell) {
+                    editor.flowToggleList(ListKind.ORDERED)
+                }
+                BarIcon(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.bullet_list), active = para?.list == ListKind.BULLET, enabled = !inCell) {
+                    editor.flowToggleList(ListKind.BULLET)
+                }
+                if (!box) CodeBlockButton(editor, para?.codeLang, enabled = !inCell)
+                BarIcon(Icons.Filled.Functions, stringResource(R.string.equation), active = style.math, enabled = editor.flowEditingActive) {
+                    editor.flowToggleMath()
+                }
+                if (!box) {
+                    BarIcon(Icons.Outlined.TableChart, stringResource(R.string.insert_table), enabled = editor.flowEditingActive && !inCell) {
+                        tableDialog = true
+                    }
+                }
+                BarDivider()
+                BarIcon(alignIcon(para?.align ?: ParaAlign.LEFT), stringResource(R.string.alignment), active = para != null && para.align != ParaAlign.LEFT) {
+                    editor.flowCycleAlign()
+                }
+                BarIcon(Icons.AutoMirrored.Filled.FormatIndentIncrease, stringResource(R.string.indent), enabled = !inCell, shortcut = Keys.INDENT) { editor.flowIndent(1) }
+                BarIcon(Icons.AutoMirrored.Filled.FormatIndentDecrease, stringResource(R.string.outdent), enabled = (para?.indent ?: 0) > 0, shortcut = Keys.OUTDENT) {
+                    editor.flowIndent(-1)
+                }
             }
         }
     }

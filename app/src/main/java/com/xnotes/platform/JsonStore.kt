@@ -51,5 +51,9 @@ class JsonStore(private val file: File) {
         /** Page counts and PDF flags the explorer read from notes, under the private config directory. */
         fun docMeta(context: Context): JsonStore =
             JsonStore(File(File(context.filesDir, "config"), "doc_meta.json"))
+
+        /** Hourly cumulative handwriting length and stroke counts, under the private config directory. */
+        fun writingStats(context: Context): JsonStore =
+            JsonStore(File(File(context.filesDir, "config"), "writing_stats.json"))
     }
 }

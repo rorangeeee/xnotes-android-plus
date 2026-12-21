@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -121,14 +123,16 @@ private fun ChipBody(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val fg = (if (on) palette.selectionForeground else palette.text).toComposeColor()
-    val iconTint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor()
+    val fg by animateColorAsState((if (on) palette.selectionForeground else palette.text).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "chipFg")
+    val iconTint by animateColorAsState((if (on) palette.selectionForeground else palette.textDim).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "chipIconTint")
+    val bg by animateColorAsState((if (on) palette.selectionBackground else palette.surface).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "chipBg")
+    val edge by animateColorAsState((if (on) palette.accent else palette.border).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "chipBorder")
     Row(
         modifier
             .height(32.dp)
             .clip(MaterialTheme.shapes.small)
-            .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .background(bg)
+            .border(1.dp, edge, MaterialTheme.shapes.small)
             .clickable(onClick = onClick)
             .padding(start = if (icon != null) 8.dp else 12.dp, end = if (trailing != null || !labelled) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,

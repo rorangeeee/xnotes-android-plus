@@ -1,8 +1,11 @@
 package com.xnotes.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -77,8 +80,8 @@ fun BoxScope.ZoomPill(host: ZoomPillHost) {
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.TopCenter).padding(LocalToolbarCover.current).padding(top = 8.dp),
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(tween(180, easing = EaseSmoothOut)) + scaleIn(tween(200, easing = EaseEmphasizedDecelerate), initialScale = 0.92f),
+        exit = fadeOut(tween(140, easing = EaseEmphasizedAccelerate)) + scaleOut(tween(140, easing = EaseEmphasizedAccelerate), targetScale = 0.94f),
     ) {
         Row(
             modifier = Modifier

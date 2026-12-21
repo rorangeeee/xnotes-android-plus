@@ -4,9 +4,18 @@ import com.xnotes.ui.glass.GlassSides
 import androidx.compose.ui.graphics.RectangleShape
 import com.xnotes.ui.glass.drawGlassBead
 import com.xnotes.ui.glass.glass
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -171,15 +180,35 @@ fun SidePanel(
     ) {
         if (tab == SidePanelTab.SEARCH) SearchHeader(editor) else PanelTabs(editor, tab)
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (tab) {
-                SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf) { pickingCover = true }
-                SidePanelTab.CONTENTS -> ContentsTab(editor)
-                SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
-                SidePanelTab.ANNOTATIONS -> AnnotationsTab(editor)
-                SidePanelTab.SEARCH -> SearchTab(editor)
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    if (targetState == SidePanelTab.SEARCH || initialState == SidePanelTab.SEARCH) {
+                        (fadeIn(tween(180, easing = EaseSmoothOut)) + slideInVertically(tween(200, easing = EaseEmphasizedDecelerate)) { -it / 16 }) togetherWith
+                            fadeOut(tween(120, easing = EaseEmphasizedAccelerate))
+                    } else {
+                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (slideInHorizontally(tween(200, easing = EaseEmphasizedStandard)) { dir * it / 8 } + fadeIn(tween(170, easing = EaseSmoothOut))) togetherWith
+                            (slideOutHorizontally(tween(150, easing = EaseEmphasizedAccelerate)) { -dir * it / 8 } + fadeOut(tween(110, easing = EaseEmphasizedAccelerate)))
+                    }
+                },
+                label = "sidePanelTab",
+            ) { currentTab ->
+                when (currentTab) {
+                    SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf) { pickingCover = true }
+                    SidePanelTab.CONTENTS -> ContentsTab(editor)
+                    SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                    SidePanelTab.ANNOTATIONS -> AnnotationsTab(editor)
+                    SidePanelTab.SEARCH -> SearchTab(editor)
+                }
             }
-            if (tab == SidePanelTab.PAGES && editor.inPageSelectionMode) {
-                PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, Modifier.align(Alignment.BottomCenter))
+            AnimatedVisibility(
+                visible = tab == SidePanelTab.PAGES && editor.inPageSelectionMode,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = floatingBarEnter(fromBottom = true),
+                exit = floatingBarExit(fromBottom = true),
+            ) {
+                PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages)
             }
         }
     }
@@ -496,7 +525,7 @@ private fun DragStack(drag: PageDrag, finger: Offset, room: IntSize) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val lift = remember(drag) { Animatable(0f) }
-    LaunchedEffect(drag) { lift.animateTo(1f, tween(LIFT_MS)) }
+    LaunchedEffect(drag) { lift.animateTo(1f, tween(180, easing = EaseEmphasizedDecelerate)) }
     val t = lift.value
     val scale = 1f + (STACK_SCALE - 1f) * t
     val cardW = THUMB_W * scale
@@ -537,9 +566,8 @@ private fun DragStack(drag: PageDrag, finger: Offset, room: IntSize) {
     }
 }
 
-/** How small the carried page shrinks once lifted, and how long the lift takes. */
+/** How small the carried page shrinks once lifted. */
 private const val STACK_SCALE = 0.6f
-private const val LIFT_MS = 150
 
 @Composable
 private fun PageThumb(
@@ -695,49 +723,57 @@ private fun PageContextMenu(
     LaunchedEffect(expanded) { if (!expanded) sub = MENU_MAIN } // always reopen on the main page
     val one = listOf(index)
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        when (sub) {
-            MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> onDismiss(); editor.rotatePages(one, turns) }
-            MENU_SHARE, MENU_SAVE -> PageFormatRows(
-                share = sub == MENU_SHARE,
-                exportDark = editor.exportDarkMode,
-                onExportDarkChange = { editor.exportDarkMode = it },
-                onBack = { sub = MENU_MAIN },
-            ) { image ->
-                val saving = sub == MENU_SAVE
-                val dark = editor.exportDarkMode
-                onDismiss()
-                when {
-                    saving && image -> onSavePagesAsImages(one, dark)
-                    saving -> onSavePagesAsPdf(one, dark)
-                    else -> onSharePages(one, !image, dark)
+        AnimatedContent(
+            targetState = sub,
+            transitionSpec = { menuSubpageTransition(forward = targetState != MENU_MAIN) },
+            label = "pageContextSub",
+        ) { currentSub ->
+            Column(Modifier.width(IntrinsicSize.Max)) {
+                when (currentSub) {
+                    MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> onDismiss(); editor.rotatePages(one, turns) }
+                    MENU_SHARE, MENU_SAVE -> PageFormatRows(
+                        share = currentSub == MENU_SHARE,
+                        exportDark = editor.exportDarkMode,
+                        onExportDarkChange = { editor.exportDarkMode = it },
+                        onBack = { sub = MENU_MAIN },
+                    ) { image ->
+                        val saving = currentSub == MENU_SAVE
+                        val dark = editor.exportDarkMode
+                        onDismiss()
+                        when {
+                            saving && image -> onSavePagesAsImages(one, dark)
+                            saving -> onSavePagesAsPdf(one, dark)
+                            else -> onSharePages(one, !image, dark)
+                        }
+                    }
+                    else -> {
+                        // The cover is only ever the first page, so only it offers these.
+                        if (isCover) {
+                            MenuItem(stringResource(R.string.change_cover), XnotesIcons.palette, onClick = { onDismiss(); onPickCover() })
+                            MenuItem(stringResource(R.string.remove_cover), XnotesIcons.trash, danger = true, onClick = { editor.removeCover(); onDismiss() })
+                            MenuDivider()
+                        } else if (index == 0) {
+                            MenuItem(stringResource(R.string.add_cover_ellipsis), XnotesIcons.palette, onClick = { onDismiss(); onPickCover() })
+                            MenuDivider()
+                        }
+                        MenuItem(stringResource(R.string.add_page), XnotesIcons.plus, onClick = { editor.insertPageAfter(index); onDismiss() })
+                        MenuItem(stringResource(R.string.insert_pdf), XnotesIcons.importDoc, onClick = { onInsertPdf(index); onDismiss() })
+                        MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate, onClick = { onDismiss(); editor.duplicatePages(one) })
+                        MenuItem(stringResource(R.string.copy), XnotesIcons.copy, onClick = { editor.copyPages(one); onDismiss() })
+                        MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = { editor.cutPages(one); onDismiss() })
+                        if (editor.canPastePages) {
+                            MenuItem(stringResource(R.string.paste), XnotesIcons.paste, onClick = { editor.pastePagesAfter(index); onDismiss() })
+                        }
+                        MenuItem(stringResource(R.string.rotate_ellipsis), XnotesIcons.rotateRight, more = true, onClick = { sub = MENU_ROTATE })
+                        MenuItem(stringResource(R.string.page_size_ellipsis), XnotesIcons.pageSize, enabled = !isPdf, onClick = { onDismiss(); onPageSize() })
+                        MenuItem(stringResource(R.string.extract_to_new_note), XnotesIcons.extract, onClick = { onDismiss(); onExtract(false) })
+                        MenuItem(stringResource(R.string.move_to_new_note), XnotesIcons.moveToFolder, onClick = { onDismiss(); onExtract(true) })
+                        MenuItem(stringResource(R.string.erase_page), XnotesIcons.eraser, danger = true, onClick = { editor.erasePages(one); onDismiss() })
+                        MenuItem(stringResource(R.string.delete), XnotesIcons.trash, danger = true, onClick = { editor.deletePages(one); onDismiss() })
+                        MenuItem(stringResource(R.string.share_ellipsis), XnotesIcons.share, more = true, onClick = { sub = MENU_SHARE })
+                        MenuItem(stringResource(R.string.save_as_ellipsis), XnotesIcons.download, more = true, onClick = { sub = MENU_SAVE })
+                    }
                 }
-            }
-            else -> {
-                // The cover is only ever the first page, so only it offers these.
-                if (isCover) {
-                    MenuItem(stringResource(R.string.change_cover), XnotesIcons.palette, onClick = { onDismiss(); onPickCover() })
-                    MenuItem(stringResource(R.string.remove_cover), XnotesIcons.trash, danger = true, onClick = { editor.removeCover(); onDismiss() })
-                    MenuDivider()
-                } else if (index == 0) {
-                    MenuItem(stringResource(R.string.add_cover_ellipsis), XnotesIcons.palette, onClick = { onDismiss(); onPickCover() })
-                    MenuDivider()
-                }
-                MenuItem(stringResource(R.string.add_page), XnotesIcons.plus, onClick = { editor.insertPageAfter(index); onDismiss() })
-                MenuItem(stringResource(R.string.insert_pdf), XnotesIcons.importDoc, onClick = { onInsertPdf(index); onDismiss() })
-                MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate, onClick = { onDismiss(); editor.duplicatePages(one) })
-                MenuItem(stringResource(R.string.copy), XnotesIcons.copy, onClick = { editor.copyPages(one); onDismiss() })
-                MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = { editor.cutPages(one); onDismiss() })
-                if (editor.canPastePages) {
-                    MenuItem(stringResource(R.string.paste), XnotesIcons.paste, onClick = { editor.pastePagesAfter(index); onDismiss() })
-                }
-                MenuItem(stringResource(R.string.rotate_ellipsis), XnotesIcons.rotateRight, more = true, onClick = { sub = MENU_ROTATE })
-                MenuItem(stringResource(R.string.page_size_ellipsis), XnotesIcons.pageSize, enabled = !isPdf, onClick = { onDismiss(); onPageSize() })
-                MenuItem(stringResource(R.string.extract_to_new_note), XnotesIcons.extract, onClick = { onDismiss(); onExtract(false) })
-                MenuItem(stringResource(R.string.move_to_new_note), XnotesIcons.moveToFolder, onClick = { onDismiss(); onExtract(true) })
-                MenuItem(stringResource(R.string.erase_page), XnotesIcons.eraser, danger = true, onClick = { editor.erasePages(one); onDismiss() })
-                MenuItem(stringResource(R.string.delete), XnotesIcons.trash, danger = true, onClick = { editor.deletePages(one); onDismiss() })
-                MenuItem(stringResource(R.string.share_ellipsis), XnotesIcons.share, more = true, onClick = { sub = MENU_SHARE })
-                MenuItem(stringResource(R.string.save_as_ellipsis), XnotesIcons.download, more = true, onClick = { sub = MENU_SAVE })
             }
         }
     }
@@ -867,44 +903,52 @@ private fun PageSelectionMore(
     Box {
         BarAction(XnotesIcons.more, stringResource(R.string.more)) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { close() }) {
-            when (sub) {
-                MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> close(); editor.rotatePages(editor.selectedPageIndices(), turns) }
-                MENU_SHARE, MENU_SAVE -> PageFormatRows(
-                    share = sub == MENU_SHARE,
-                    exportDark = editor.exportDarkMode,
-                    onExportDarkChange = { editor.exportDarkMode = it },
-                    onBack = { sub = MENU_MAIN },
-                ) { image ->
-                    val picked = editor.selectedPageIndices()
-                    val saving = sub == MENU_SAVE
-                    val dark = editor.exportDarkMode
-                    close()
-                    when {
-                        saving && image -> onSavePagesAsImages(picked, dark)
-                        saving -> onSavePagesAsPdf(picked, dark)
-                        else -> onSharePages(picked, !image, dark)
+            AnimatedContent(
+                targetState = sub,
+                transitionSpec = { menuSubpageTransition(forward = targetState != MENU_MAIN) },
+                label = "pageSelectionSub",
+            ) { currentSub ->
+                Column(Modifier.width(IntrinsicSize.Max)) {
+                    when (currentSub) {
+                        MENU_ROTATE -> RotateRows({ sub = MENU_MAIN }) { turns -> close(); editor.rotatePages(editor.selectedPageIndices(), turns) }
+                        MENU_SHARE, MENU_SAVE -> PageFormatRows(
+                            share = currentSub == MENU_SHARE,
+                            exportDark = editor.exportDarkMode,
+                            onExportDarkChange = { editor.exportDarkMode = it },
+                            onBack = { sub = MENU_MAIN },
+                        ) { image ->
+                            val picked = editor.selectedPageIndices()
+                            val saving = currentSub == MENU_SAVE
+                            val dark = editor.exportDarkMode
+                            close()
+                            when {
+                                saving && image -> onSavePagesAsImages(picked, dark)
+                                saving -> onSavePagesAsPdf(picked, dark)
+                                else -> onSharePages(picked, !image, dark)
+                            }
+                        }
+                        else -> {
+                            MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = { close(); editor.cutPages(editor.selectedPageIndices()) })
+                            MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate, onClick = { close(); editor.duplicatePages(editor.selectedPageIndices()) })
+                            MenuItem(stringResource(R.string.rotate_ellipsis), XnotesIcons.rotateRight, more = true, onClick = { sub = MENU_ROTATE })
+                            val plain = editor.selectedPagesInOrder().firstOrNull { it.pdfPage == null }
+                            MenuItem(stringResource(R.string.page_size_ellipsis), XnotesIcons.pageSize, enabled = plain != null, onClick = {
+                                close()
+                                sizing = plain?.let { editor.pageSizeChoice(editor.pageIndexOf(it)) }
+                            })
+                            MenuItem(stringResource(R.string.erase), XnotesIcons.eraser, danger = true, onClick = { close(); editor.erasePages(editor.selectedPageIndices()) })
+                            MenuItem(stringResource(R.string.extract_to_new_note), XnotesIcons.extract, onClick = {
+                                close()
+                                extracting = editor.selectedPageIndices() to false
+                            })
+                            MenuItem(stringResource(R.string.move_to_new_note), XnotesIcons.moveToFolder, onClick = {
+                                close()
+                                extracting = editor.selectedPageIndices() to true
+                            })
+                            MenuItem(stringResource(R.string.save_as_ellipsis), XnotesIcons.download, more = true, onClick = { sub = MENU_SAVE })
+                            MenuItem(stringResource(R.string.share_ellipsis), XnotesIcons.share, more = true, onClick = { sub = MENU_SHARE })
+                        }
                     }
-                }
-                else -> {
-                    MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = { close(); editor.cutPages(editor.selectedPageIndices()) })
-                    MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate, onClick = { close(); editor.duplicatePages(editor.selectedPageIndices()) })
-                    MenuItem(stringResource(R.string.rotate_ellipsis), XnotesIcons.rotateRight, more = true, onClick = { sub = MENU_ROTATE })
-                    val plain = editor.selectedPagesInOrder().firstOrNull { it.pdfPage == null }
-                    MenuItem(stringResource(R.string.page_size_ellipsis), XnotesIcons.pageSize, enabled = plain != null, onClick = {
-                        close()
-                        sizing = plain?.let { editor.pageSizeChoice(editor.pageIndexOf(it)) }
-                    })
-                    MenuItem(stringResource(R.string.erase), XnotesIcons.eraser, danger = true, onClick = { close(); editor.erasePages(editor.selectedPageIndices()) })
-                    MenuItem(stringResource(R.string.extract_to_new_note), XnotesIcons.extract, onClick = {
-                        close()
-                        extracting = editor.selectedPageIndices() to false
-                    })
-                    MenuItem(stringResource(R.string.move_to_new_note), XnotesIcons.moveToFolder, onClick = {
-                        close()
-                        extracting = editor.selectedPageIndices() to true
-                    })
-                    MenuItem(stringResource(R.string.save_as_ellipsis), XnotesIcons.download, more = true, onClick = { sub = MENU_SAVE })
-                    MenuItem(stringResource(R.string.share_ellipsis), XnotesIcons.share, more = true, onClick = { sub = MENU_SHARE })
                 }
             }
         }

@@ -222,6 +222,7 @@ fun SelectionMenu(
         Row(
             modifier = Modifier
                 .offset(xDp, yDp)
+                .floatingBarEntrance(fromAbove = !barAbove)
                 .floatingBar()
                 .padding(horizontal = BAR_END),
         ) {
@@ -527,7 +528,8 @@ fun ScreenshotMenu(editor: Editor, onShare: (java.io.File) -> Unit) {
     val gap = with(density) { 10.dp.toPx() }
     val centerX = ((rect.left + rect.right) / 2.0).toFloat()
     val xPx = (centerX - barWidthPx / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
-    val yPx = if (rect.top.toFloat() - barHeightPx - gap > 0f) {
+    val barAbove = rect.top.toFloat() - barHeightPx - gap > 0f
+    val yPx = if (barAbove) {
         rect.top.toFloat() - barHeightPx - gap
     } else {
         rect.bottom.toFloat() + gap
@@ -535,6 +537,7 @@ fun ScreenshotMenu(editor: Editor, onShare: (java.io.File) -> Unit) {
     Row(
         modifier = Modifier
             .offset(with(density) { xPx.toDp() }, with(density) { yPx.toDp() })
+            .floatingBarEntrance(fromAbove = !barAbove)
             .floatingBar()
             .padding(horizontal = BAR_END),
         verticalAlignment = Alignment.CenterVertically,
@@ -660,6 +663,7 @@ fun FlowEditMenu(editor: Editor) {
         Row(
             modifier = Modifier
                 .offset(with(density) { xPx.toDp() }, with(density) { yPx.toDp() })
+                .floatingBarEntrance(fromAbove = !barAbove)
                 .floatingBar()
                 .padding(horizontal = BAR_END),
         ) {
@@ -728,6 +732,7 @@ fun PdfSelectionMenu(editor: Editor) {
         Row(
             modifier = Modifier
                 .offset(with(density) { xPx.toDp() }, with(density) { yPx.toDp() })
+                .floatingBarEntrance(fromAbove = !barAbove)
                 .floatingBar()
                 .padding(horizontal = BAR_END),
         ) {
@@ -786,6 +791,7 @@ fun MarkupMenu(editor: Editor) {
         Row(
             modifier = Modifier
                 .offset(with(density) { xPx.toDp() }, with(density) { yPx.toDp() })
+                .floatingBarEntrance(fromAbove = !barAbove)
                 .floatingBar()
                 .padding(horizontal = BAR_END),
             verticalAlignment = Alignment.CenterVertically,
@@ -859,6 +865,7 @@ fun MarkupNotePeek(editor: Editor) {
             }
             .widthIn(max = 300.dp)
             .heightIn(max = maxHeight)
+            .floatingBarEntrance(key = peek, fromAbove = true)
             .floatingBar()
             .verticalScroll(scroll)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -952,6 +959,7 @@ fun FlowTableMenu(editor: Editor) {
         Row(
             modifier = Modifier
                 .offset(with(density) { bar.left.toDp() }, with(density) { bar.top.toDp() })
+                .floatingBarEntrance(key = table, fromAbove = false)
                 .floatingBar()
                 .padding(horizontal = BAR_END),
         ) {

@@ -1,17 +1,22 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -22,6 +27,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -65,6 +71,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -87,9 +95,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -104,6 +117,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -118,6 +132,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -151,6 +166,10 @@ import com.xnotes.settings.ExplorerSortKey
 import com.xnotes.settings.PinnedFolder
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.ColorMath
+import com.xnotes.ui.glass.LocalGlassBackdrop
+import com.xnotes.ui.glass.LocalGlassLook
+import com.xnotes.ui.glass.glassSource
+import com.xnotes.ui.glass.rememberGlassBackdrop
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.toComposeColor
@@ -238,9 +257,6 @@ fun Backstage(
 /** Width at or above which the sidebar is a persistent pane rather than a drawer. */
 private const val COMPACT_WIDTH_DP = 600
 
-/** Open/close animation duration for the sidebar drawer/pane and its scrim. */
-private const val SIDEBAR_ANIM_MS = 150
-
 private val SIDEBAR_WIDTH = 264.dp
 private val RAIL_WIDTH = 80.dp
 private val PANE_GUTTER = 16.dp
@@ -272,6 +288,15 @@ private fun BackstageContent(
     val palette = LocalPalette.current
     var createMode by remember { mutableStateOf(CreateMode.NONE) }
     var drawerOpen by remember { mutableStateOf(false) }
+    var showWritingRecap by remember { mutableStateOf(false) }
+    var recapInTree by remember { mutableStateOf(false) }
+    val glassShown = LocalGlassLook.current.shown
+    val backstageBackdrop = rememberGlassBackdrop()
+    val homeReveal = remember { Animatable(0f) }
+    LaunchedEffect(editor.tabs.homeEpoch) {
+        homeReveal.snapTo(if (editor.tabs.homeEpoch > 0) 0.5f else 0.15f)
+        homeReveal.animateTo(1f, tween(240, easing = EaseEmphasizedDecelerate))
+    }
     val railed = editor.backstageRail
     val prefs = remember(editor.prefsVersion) { editor.preferences }
     // Close animates only on a true dismiss (scrim, back); a command swaps the pane already composed
@@ -373,76 +398,105 @@ private fun BackstageContent(
         }
     }
 
-    if (compact) {
-        Box(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
-            BackstageMain(
-                Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
-                onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
-                onOpenVisionGitPreferences = openVisionGitPrefs,
-                prefSection = prefSection,
-                onPrefSectionHandled = { prefSection = null },
-            )
-            AnimatedVisibility(
-                visible = drawerOpen,
-                enter = fadeIn(animationSpec = tween(SIDEBAR_ANIM_MS)),
-                exit = if (animateClose) fadeOut(animationSpec = tween(SIDEBAR_ANIM_MS)) else ExitTransition.None,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(82).toComposeColor()).clickable { dismissDrawer() })
+    Box(Modifier.fillMaxSize()) {
+        val homeMotion = Modifier
+            .fillMaxSize()
+            .then(if (glassShown && (showWritingRecap || recapInTree)) Modifier.glassSource(backstageBackdrop) else Modifier)
+            .graphicsLayer {
+                val t = homeReveal.value.coerceIn(0f, 1f)
+                alpha = 0.65f + 0.35f * t
+                val s = 0.992f + 0.008f * t
+                scaleX = s
+                scaleY = s
             }
-            AnimatedVisibility(
-                visible = drawerOpen,
-                enter = slideInHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), initialOffsetX = { -it }),
-                exit = if (animateClose) slideOutHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), targetOffsetX = { -it }) else ExitTransition.None,
-            ) {
-                // Flush with the screen's edge, so only its open side is rounded.
-                val shape = MaterialTheme.shapes.large.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp))
-                BackstageSidebar(
-                    Modifier.width(DRAWER_WIDTH).background(palette.menuBg.toComposeColor(), shape).clip(shape).padding(vertical = SHEET_MARGIN),
-                    nav, dismissDrawer,
+        if (compact) {
+            Box(homeMotion.background(palette.desk.toComposeColor())) {
+                BackstageMain(
+                    Modifier.fillMaxSize(), editor, view, compact, drawerOpen, { animateClose = true; drawerOpen = true }, { selectView(BackstageView.HOME) },
+                    calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
+                    onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
+                    onOpenVisionGitPreferences = openVisionGitPrefs,
+                    onOpenWritingRecap = { showWritingRecap = true },
+                    prefSection = prefSection,
+                    onPrefSectionHandled = { prefSection = null },
                 )
+                AnimatedVisibility(
+                    visible = drawerOpen,
+                    enter = fadeIn(animationSpec = tween(MS_PANEL, easing = EaseSmoothOut)),
+                    exit = if (animateClose) fadeOut(animationSpec = tween(MS_PANEL_EXIT, easing = EaseEmphasizedAccelerate)) else ExitTransition.None,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(82).toComposeColor()).clickable { dismissDrawer() })
+                }
+                AnimatedVisibility(
+                    visible = drawerOpen,
+                    enter = slideInHorizontally(animationSpec = tween(MS_PANEL, easing = EaseEmphasizedDecelerate), initialOffsetX = { -it }),
+                    exit = if (animateClose) slideOutHorizontally(animationSpec = tween(MS_PANEL_EXIT, easing = EaseEmphasizedAccelerate), targetOffsetX = { -it }) else ExitTransition.None,
+                ) {
+                    // Flush with the screen's edge, so only its open side is rounded.
+                    val shape = MaterialTheme.shapes.large.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp))
+                    BackstageSidebar(
+                        Modifier.width(DRAWER_WIDTH).background(palette.menuBg.toComposeColor(), shape).clip(shape).padding(vertical = SHEET_MARGIN),
+                        nav, dismissDrawer,
+                    )
+                }
+            }
+        } else {
+            // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
+            // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
+            // The width is read only in layout, so neither direction recomposes anything.
+            val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, tween(MS_PANEL, easing = EaseEmphasizedStandard), label = "sidebarWidth")
+            val railAlpha by animateFloatAsState(if (railed) 1f else 0f, tween(180, easing = EaseSmoothOut), label = "railAlpha")
+            Box(homeMotion.background(palette.desk.toComposeColor())) {
+                // A navigation surface is always on screen here, so the panes never need their own menu button.
+                BackstageMain(
+                    Modifier.fillMaxSize().layout { measurable, constraints ->
+                        val inset = (if (railed) RAIL_WIDTH else width.value).roundToPx().coerceIn(0, constraints.maxWidth)
+                        val w = constraints.maxWidth - inset
+                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                        layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
+                    },
+                    editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
+                    calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
+                    onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
+                    onOpenVisionGitPreferences = openVisionGitPrefs,
+                    onOpenWritingRecap = { showWritingRecap = true },
+                    prefSection = prefSection,
+                    onPrefSectionHandled = { prefSection = null },
+                )
+                // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
+                Layout(
+                    content = {
+                        BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN).graphicsLayer { alpha = 0.35f + 0.65f * railAlpha }, nav) { setRailed(false) }
+                        BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN).graphicsLayer { alpha = 1f - 0.65f * railAlpha }, nav) { setRailed(true) }
+                    },
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .layout { measurable, constraints ->
+                            val w = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                            val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                            layout(w, placeable.height) { placeable.place(0, 0) }
+                        }
+                        .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
+                        .floatingBar(),
+                ) { measurables, constraints ->
+                    val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
+                }
             }
         }
-    } else {
-        // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
-        // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
-        // The width is read only in layout, so neither direction recomposes anything.
-        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, tween(SIDEBAR_ANIM_MS), label = "sidebarWidth")
-        Box(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
-            // A navigation surface is always on screen here, so the panes never need their own menu button.
-            BackstageMain(
-                Modifier.fillMaxSize().layout { measurable, constraints ->
-                    val inset = (if (railed) RAIL_WIDTH else width.value).roundToPx().coerceIn(0, constraints.maxWidth)
-                    val w = constraints.maxWidth - inset
-                    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                    layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
-                },
-                editor, view, compact, true, { setRailed(false) }, { selectView(BackstageView.HOME) },
-                calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link,
-                onOpenPreferences = { selectView(BackstageView.PREFERENCES) },
-                onOpenVisionGitPreferences = openVisionGitPrefs,
-                prefSection = prefSection,
-                onPrefSectionHandled = { prefSection = null },
-            )
-            // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
-            Layout(
-                content = {
-                    BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
-                    BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN), nav) { setRailed(true) }
-                },
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .layout { measurable, constraints ->
-                        val w = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
-                        val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                        layout(w, placeable.height) { placeable.place(0, 0) }
-                    }
-                    .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
-                    .floatingBar(),
-            ) { measurables, constraints ->
-                val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
-                layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
+        CompositionLocalProvider(LocalGlassBackdrop provides backstageBackdrop.takeIf { glassShown }) {
+            AnimatedVisibility(
+                visible = showWritingRecap,
+                enter = modalEnterFromTop(),
+                exit = modalExitToTop(),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                DisposableEffect(Unit) {
+                    recapInTree = true
+                    onDispose { recapInTree = false }
+                }
+                WritingRecapScreen(editor = editor, onClose = { showWritingRecap = false })
             }
         }
     }
@@ -595,6 +649,7 @@ private fun BackstageMain(
     link: ExplorerLink,
     onOpenPreferences: () -> Unit,
     onOpenVisionGitPreferences: () -> Unit = onOpenPreferences,
+    onOpenWritingRecap: () -> Unit = {},
     prefSection: PreferencesSection? = null,
     onPrefSectionHandled: () -> Unit = {},
 ) {
@@ -602,7 +657,11 @@ private fun BackstageMain(
     Column(modifier) {
         // About's slim top bar (constant height so toggling the sidebar never shifts it) holds the
         // same leading control as Home/Preferences: a Back arrow to Home on compact, else a hamburger.
-        if (view == BackstageView.ABOUT) {
+        AnimatedVisibility(
+            visible = view == BackstageView.ABOUT,
+            enter = expandVertically(tween(220, easing = EaseEmphasizedStandard)) + fadeIn(tween(180, easing = EaseSmoothOut)),
+            exit = shrinkVertically(tween(180, easing = EaseEmphasizedAccelerate)) + fadeOut(tween(120, easing = EaseEmphasizedAccelerate)),
+        ) {
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 6.dp, end = 12.dp),
                 contentAlignment = Alignment.CenterStart,
@@ -623,16 +682,22 @@ private fun BackstageMain(
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(start = PANE_GUTTER, end = PANE_GUTTER, top = 4.dp, bottom = 12.dp)) {
-            when (view) {
-                BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
-                BackstageView.REVIEW -> ReviewPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onOpenVisionGitPreferences)
-                BackstageView.PREFERENCES -> PreferencesPane(
-                    editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup,
-                    initialSection = prefSection,
-                    onInitialSectionHandled = onPrefSectionHandled,
-                )
-                BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
-                BackstageView.ABOUT -> AboutPane()
+            AnimatedContent(
+                targetState = view,
+                transitionSpec = { viewFadeScaleTransition() },
+                label = "backstageView",
+            ) { currentView ->
+                when (currentView) {
+                    BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenWritingRecap)
+                    BackstageView.REVIEW -> ReviewPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onOpenVisionGitPreferences)
+                    BackstageView.PREFERENCES -> PreferencesPane(
+                        editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup,
+                        initialSection = prefSection,
+                        onInitialSectionHandled = onPrefSectionHandled,
+                    )
+                    BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences)
+                    BackstageView.ABOUT -> AboutPane()
+                }
             }
         }
     }
@@ -644,11 +709,16 @@ private fun BackstageMain(
 @Composable
 private fun Modifier.sidebarRow(selected: Boolean): Modifier {
     val shape = MaterialTheme.shapes.large.nested(ROW_INSET, LocalDensity.current)
+    val bg by animateColorAsState(
+        if (selected) LocalPalette.current.selectionBackground.toComposeColor() else Color.Transparent,
+        tween(MS_FAST, easing = EaseSmoothOut),
+        label = "sidebarRowBg",
+    )
     return fillMaxWidth()
         .padding(horizontal = ROW_INSET, vertical = 2.dp)
         .height(44.dp)
         .clip(shape)
-        .then(if (selected) Modifier.background(LocalPalette.current.selectionBackground.toComposeColor()) else Modifier)
+        .background(bg)
 }
 
 /** Content padding inside a sidebar row's pill, wider on the text side (see the menus' rows). */
@@ -657,6 +727,8 @@ private val SIDEBAR_ROW_PADDING = PaddingValues(start = 12.dp, end = 16.dp)
 @Composable
 private fun Command(icon: ImageVector, label: String, selected: Boolean = false, count: String? = null, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val iconTint by animateColorAsState((if (selected) palette.selectionForeground else palette.accent).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "cmdIconTint")
+    val labelTint by animateColorAsState((if (selected) palette.selectionForeground else palette.text).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "cmdLabelTint")
     Row(
         Modifier
             .sidebarRow(selected)
@@ -664,11 +736,11 @@ private fun Command(icon: ImageVector, label: String, selected: Boolean = false,
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(14.dp))
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            color = labelTint,
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             modifier = Modifier.weight(1f),
@@ -683,17 +755,18 @@ private fun Command(icon: ImageVector, label: String, selected: Boolean = false,
 private fun RailItem(icon: ImageVector, label: String, selected: Boolean = false, labelled: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val pill = MaterialTheme.shapes.large
+    val pillBg by animateColorAsState(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent, tween(MS_FAST, easing = EaseSmoothOut), label = "railPillBg")
+    val iconTint by animateColorAsState((if (selected) palette.selectionForeground else palette.accent).toComposeColor(), tween(MS_FAST, easing = EaseSmoothOut), label = "railIconTint")
     val item = @Composable {
         Column(
             Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(top = if (labelled) 6.dp else 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
-                Modifier.size(width = 56.dp, height = 32.dp).clip(pill)
-                    .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent),
+                Modifier.size(width = 56.dp, height = 32.dp).clip(pill).background(pillBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, if (labelled) null else label, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+                Icon(icon, if (labelled) null else label, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             if (labelled) {
                 Spacer(Modifier.height(4.dp))
@@ -890,12 +963,13 @@ private fun HomePane(
     sidebarOpen: Boolean,
     onShowSidebar: () -> Unit,
     link: ExplorerLink,
+    onOpenWritingRecap: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     // A tap on empty space anywhere in the pane drops focus from the search field, dismissing it
     // (children like tiles and buttons consume their own taps, so this only fires "outside").
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }) {
-        ExplorerSection(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link)
+        ExplorerSection(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, link, onOpenWritingRecap)
     }
 }
 
@@ -917,7 +991,7 @@ private fun CreateButton(
             ExtendedFloatingActionButton(
                 text = { Text(exportLabel) },
                 icon = {
-                    Crossfade(exporting, label = "createButtonIcon") { e ->
+                    Crossfade(exporting, animationSpec = tween(180, easing = EaseSmoothOut), label = "createButtonIcon") { e ->
                         Icon(if (e) XnotesIcons.pdfFile else XnotesIcons.edit, if (e) exportLabel else createLabel, Modifier.size(24.dp))
                     }
                 },
@@ -944,6 +1018,7 @@ private fun ExplorerSection(
     sidebarOpen: Boolean,
     onShowSidebar: () -> Unit,
     link: ExplorerLink,
+    onOpenWritingRecap: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val root = editor.browseRoot
@@ -1554,10 +1629,100 @@ private fun ExplorerSection(
     val pinchable = layout == ExplorerLayout.GRID || layout == ExplorerLayout.GALLERY || layout == ExplorerLayout.TIMELINE
     val filesNow = rememberUpdatedState(arranged.orEmpty())
     val pinnedNow = rememberUpdatedState(pinned)
+    val haptic = LocalHapticFeedback.current
+    val recapPull = remember { Animatable(0f) }
+    val recapThresholdPx = with(density) { 76.dp.toPx() }
+    val recapRevealPx = with(density) { 4.dp.toPx() }
+    val recapFadeSpanPx = with(density) { 28.dp.toPx() }
+    var recapHapticFired by remember { mutableStateOf(false) }
+    val recapActive = showRecent && selection.isEmpty()
+    LaunchedEffect(recapActive) {
+        if (!recapActive) {
+            recapHapticFired = false
+            recapPull.snapTo(0f)
+        }
+    }
+    val recapPullConnection = remember(recapThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Pushing back up unwinds an active downward pull before scrolling the list.
+                if (source == NestedScrollSource.UserInput && recapPull.value > 0f && available.y < 0f) {
+                    val next = (recapPull.value + available.y * 0.7f).coerceAtLeast(0f)
+                    scope.launch { recapPull.snapTo(next) }
+                    if (next < recapThresholdPx) recapHapticFired = false
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // Pulling down past the top of Recent reveals the Writing Recap above it.
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val next = (recapPull.value + available.y * 0.52f).coerceAtMost(recapThresholdPx * 1.45f)
+                    scope.launch { recapPull.snapTo(next) }
+                    if (next >= recapThresholdPx && !recapHapticFired) {
+                        recapHapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (recapPull.value >= recapThresholdPx) {
+                    recapHapticFired = false
+                    recapPull.snapTo(0f)
+                    onOpenWritingRecap()
+                    return available
+                }
+                if (recapPull.value > 0f) {
+                    recapHapticFired = false
+                    recapPull.animateTo(0f, tween(220, easing = EaseEmphasizedDecelerate))
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
             // The keyboard slides over the files; ending the body at its edge lets the last ones scroll clear of it.
             Modifier.fillMaxSize().imePadding()
+                .then(if (recapActive) Modifier.nestedScroll(recapPullConnection) else Modifier)
+                .then(
+                    if (recapActive && empty != null) {
+                        Modifier.pointerInput(recapThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (recapPull.value >= recapThresholdPx) {
+                                        recapHapticFired = false
+                                        scope.launch { recapPull.snapTo(0f) }
+                                        onOpenWritingRecap()
+                                    } else {
+                                        recapHapticFired = false
+                                        scope.launch { recapPull.animateTo(0f, tween(220, easing = EaseEmphasizedDecelerate)) }
+                                    }
+                                },
+                                onDragCancel = {
+                                    recapHapticFired = false
+                                    scope.launch { recapPull.animateTo(0f, tween(220, easing = EaseEmphasizedDecelerate)) }
+                                },
+                                onVerticalDrag = { _, dragAmount ->
+                                    val next = (recapPull.value + dragAmount * 0.52f).coerceIn(0f, recapThresholdPx * 1.45f)
+                                    scope.launch { recapPull.snapTo(next) }
+                                    if (next >= recapThresholdPx && !recapHapticFired) {
+                                        recapHapticFired = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    } else if (next < recapThresholdPx) {
+                                        recapHapticFired = false
+                                    }
+                                },
+                            )
+                        }
+                    } else Modifier,
+                )
+                .graphicsLayer { if (recapActive) translationY = recapPull.value * 0.35f }
                 .onPlaced { boxCoords = it }
                 // Pinching the tiles steps their size, a step each time the fingers spread or close far enough.
                 .then(if (!pinchable) Modifier else Modifier.pointerInput(layout) {
@@ -1842,174 +2007,240 @@ private fun ExplorerSection(
                     }
                 }
             }
+            // Registered when the bar appears, after the search field's, so Back clears the picks first.
+            BackHandler(enabled = selection.isNotEmpty()) { selection.clear() }
             // While items are picked, the selection bar stays pinned where the chip row starts.
-            if (selection.isNotEmpty()) Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {
-                // Registered when the bar appears, after the search field's, so Back clears the picks first.
-                BackHandler { selection.clear() }
-                SelectionBar(selection.size, onClear = { selection.clear() }, onSelectAll = { selection.clear(); selection.addAll(arranged.orEmpty()) }) {
-                    val files = selection.filterNot { it.isDir }
-                    val fg = palette.selectionForeground.toComposeColor()
-                    if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
-                    val pair = files.map { it.documentUri }.distinct().takeIf { it.size == 2 && files.size == selection.size }
-                    if (pair != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) { selection.clear(); calls.openSplit(pair[0], pair[1]) }
-                    ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
-                    ExplorerIcon(XnotesIcons.copy, stringResource(R.string.copy), fg) { clipboard = ClipItem(selection.toList(), false); selection.clear() }
-                    SelectionDivider()
-                    ExplorerIcon(XnotesIcons.trash, if (prefs.trashDays == 0) stringResource(R.string.delete) else stringResource(R.string.move_to_trash), fg) { remove(selection.toList()) }
-                    // The rest wait in a menu, so the bar stays short enough to read at a glance.
-                    var moreOpen by remember { mutableStateOf(false) }
-                    var colours by remember { mutableStateOf(false) }
-                    LaunchedEffect(moreOpen) { if (!moreOpen) colours = false }
-                    Box {
-                        ExplorerIcon(XnotesIcons.more, stringResource(R.string.more), fg) { moreOpen = true }
-                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            if (colours) {
-                                ColorCodeMenuContent({ colours = false }) { c -> moreOpen = false; recolor(selection.toList(), c); selection.clear() }
-                            } else {
-                                // A lone item gets the rest of its own ⋮ here too, since the gallery, timeline and columns draw none.
-                                val one = selection.singleOrNull()
-                                if (one != null && !one.isDir) {
-                                    MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { moreOpen = false; selection.clear(); previewing = one })
-                                }
-                                MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = {
-                                    moreOpen = false
-                                    clipboard = ClipItem(selection.toList(), true)
-                                    selection.clear()
-                                })
-                                MenuItem(stringResource(R.string.colour_code), XnotesIcons.palette, more = true, onClick = { colours = true })
-                                if (one != null) {
-                                    one.color?.let { c ->
-                                        MenuItem(stringResource(R.string.name_colour_ellipsis), XnotesIcons.text, onClick = { moreOpen = false; selection.clear(); namingColor = c })
-                                    }
-                                    val pinLabel = if (one.isDir) {
-                                        if (editor.isPinned(one.documentUri)) R.string.unpin_from_sidebar else R.string.pin_to_sidebar
-                                    } else {
-                                        if (editor.isNotePinned(one.documentUri)) R.string.unpin_from_top else R.string.pin_to_top
-                                    }
-                                    MenuItem(stringResource(pinLabel), XnotesIcons.pin, onClick = {
-                                        moreOpen = false
-                                        selection.clear()
-                                        if (one.isDir) host.menu.togglePin(one) else host.menu.toggleNotePin(one)
-                                    })
-                                    if (!one.isDir) MenuDivider()
-                                }
-                                MenuItem(stringResource(R.string.share), XnotesIcons.share, enabled = files.size == selection.size, onClick = {
-                                    moreOpen = false
-                                    val uris = files.map { it.documentUri }
-                                    selection.clear()
-                                    if (uris.size == 1) calls.shareFile(uris[0]) else calls.shareFiles(uris)
-                                })
-                                if (one != null && !one.isDir) {
-                                    MenuItem(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, onClick = { moreOpen = false; selection.clear(); calls.saveCopyFile(one.documentUri) })
-                                    MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { moreOpen = false; selection.clear(); calls.exportFilePdf(one.documentUri) })
-                                    convertLabel(one)?.let { label ->
-                                        MenuItem(stringResource(label), XnotesIcons.exportDoc, onClick = {
-                                            moreOpen = false
-                                            selection.clear()
-                                            editor.convertDocument(one.documentUri) { refreshKey++ }
-                                        })
-                                    }
-                                }
-                                // Notes and PDFs merge: a canvas has no pages, a folder no one order.
-                                val notes = selection.filter { isSyncableNoteEntry(it) }
-                                if (notes.size >= 2 && notes.size == selection.size) {
-                                    MenuItem(stringResource(R.string.merge_ellipsis), XnotesIcons.layers, onClick = {
-                                        moreOpen = false
-                                        merging = notes.toList()
-                                    })
-                                }
-                                if (notes.isNotEmpty()) {
-                                    @Suppress("UNUSED_VARIABLE") val syncVer = editor.noteSyncManager.syncVersion
-                                    val allVisionOn = notes.all { editor.noteSyncManager.isRecognitionEnabled(entryNoteKey(it)) }
-                                    val allGitOn = allVisionOn && notes.all { editor.noteSyncManager.isGitEnabled(entryNoteKey(it)) }
-                                    MenuDivider()
-                                    MenuItem(
-                                        stringResource(if (allVisionOn) R.string.menu_disable_vision else R.string.menu_enable_vision),
-                                        XnotesIcons.bookOpen,
-                                        onClick = {
-                                            moreOpen = false
-                                            val enable = !allVisionOn
-                                            notes.forEach { e ->
-                                                editor.noteSyncManager.setNoteSyncFlags(
-                                                    entryNoteKey(e),
-                                                    com.xnotes.core.util.Paths.stem(e.name),
-                                                    e.documentUri,
-                                                    recognitionEnabled = enable,
-                                                )
+            AnimatedVisibility(
+                visible = selection.isNotEmpty(),
+                enter = floatingBarEnter(fromBottom = false),
+                exit = floatingBarExit(fromBottom = false),
+            ) {
+                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {
+                    SelectionBar(selection.size, onClear = { selection.clear() }, onSelectAll = { selection.clear(); selection.addAll(arranged.orEmpty()) }) {
+                        val files = selection.filterNot { it.isDir }
+                        val fg = palette.selectionForeground.toComposeColor()
+                        if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
+                        val pair = files.map { it.documentUri }.distinct().takeIf { it.size == 2 && files.size == selection.size }
+                        if (pair != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) { selection.clear(); calls.openSplit(pair[0], pair[1]) }
+                        ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
+                        ExplorerIcon(XnotesIcons.copy, stringResource(R.string.copy), fg) { clipboard = ClipItem(selection.toList(), false); selection.clear() }
+                        SelectionDivider()
+                        ExplorerIcon(XnotesIcons.trash, if (prefs.trashDays == 0) stringResource(R.string.delete) else stringResource(R.string.move_to_trash), fg) { remove(selection.toList()) }
+                        // The rest wait in a menu, so the bar stays short enough to read at a glance.
+                        var moreOpen by remember { mutableStateOf(false) }
+                        var colours by remember { mutableStateOf(false) }
+                        LaunchedEffect(moreOpen) { if (!moreOpen) colours = false }
+                        Box {
+                            ExplorerIcon(XnotesIcons.more, stringResource(R.string.more), fg) { moreOpen = true }
+                            DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                AnimatedContent(
+                                    targetState = colours,
+                                    transitionSpec = { menuSubpageTransition(forward = targetState) },
+                                    label = "selectionMoreSub",
+                                ) { showColors ->
+                                    Column(Modifier.width(IntrinsicSize.Max)) {
+                                        if (showColors) {
+                                            ColorCodeMenuContent({ colours = false }) { c -> moreOpen = false; recolor(selection.toList(), c); selection.clear() }
+                                        } else {
+                                            // A lone item gets the rest of its own ⋮ here too, since the gallery, timeline and columns draw none.
+                                            val one = selection.singleOrNull()
+                                            if (one != null && !one.isDir) {
+                                                MenuItem(stringResource(R.string.preview), XnotesIcons.eye, onClick = { moreOpen = false; selection.clear(); previewing = one })
                                             }
-                                            editor.say(
-                                                if (notes.size == 1) {
-                                                    context.getString(if (enable) R.string.msg_vision_enabled else R.string.msg_vision_disabled, entryLabel(notes.first()))
-                                                } else {
-                                                    context.getString(if (enable) R.string.msg_batch_vision_enabled else R.string.msg_batch_vision_disabled, notes.size)
-                                                },
-                                            )
-                                        },
-                                    )
-                                    MenuItem(
-                                        stringResource(if (allGitOn) R.string.menu_disable_git_sync else R.string.menu_enable_git_sync),
-                                        XnotesIcons.github,
-                                        enabled = allVisionOn,
-                                        onClick = {
-                                            moreOpen = false
-                                            if (allGitOn) {
-                                                notes.forEach { e ->
-                                                    editor.noteSyncManager.setNoteSyncFlags(
-                                                        entryNoteKey(e),
-                                                        com.xnotes.core.util.Paths.stem(e.name),
-                                                        e.documentUri,
-                                                        gitEnabled = false,
-                                                    )
+                                            MenuItem(stringResource(R.string.cut), XnotesIcons.cut, onClick = {
+                                                moreOpen = false
+                                                clipboard = ClipItem(selection.toList(), true)
+                                                selection.clear()
+                                            })
+                                            MenuItem(stringResource(R.string.colour_code), XnotesIcons.palette, more = true, onClick = { colours = true })
+                                            if (one != null) {
+                                                one.color?.let { c ->
+                                                    MenuItem(stringResource(R.string.name_colour_ellipsis), XnotesIcons.text, onClick = { moreOpen = false; selection.clear(); namingColor = c })
                                                 }
-                                                editor.say(
-                                                    if (notes.size == 1) {
-                                                        context.getString(R.string.msg_git_sync_disabled, entryLabel(notes.first()))
-                                                    } else {
-                                                        context.getString(R.string.msg_batch_git_disabled, notes.size)
+                                                val pinLabel = if (one.isDir) {
+                                                    if (editor.isPinned(one.documentUri)) R.string.unpin_from_sidebar else R.string.pin_to_sidebar
+                                                } else {
+                                                    if (editor.isNotePinned(one.documentUri)) R.string.unpin_from_top else R.string.pin_to_top
+                                                }
+                                                MenuItem(stringResource(pinLabel), XnotesIcons.pin, onClick = {
+                                                    moreOpen = false
+                                                    selection.clear()
+                                                    if (one.isDir) host.menu.togglePin(one) else host.menu.toggleNotePin(one)
+                                                })
+                                                if (!one.isDir) MenuDivider()
+                                            }
+                                            MenuItem(stringResource(R.string.share), XnotesIcons.share, enabled = files.size == selection.size, onClick = {
+                                                moreOpen = false
+                                                val uris = files.map { it.documentUri }
+                                                selection.clear()
+                                                if (uris.size == 1) calls.shareFile(uris[0]) else calls.shareFiles(uris)
+                                            })
+                                            if (one != null && !one.isDir) {
+                                                MenuItem(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, onClick = { moreOpen = false; selection.clear(); calls.saveCopyFile(one.documentUri) })
+                                                MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { moreOpen = false; selection.clear(); calls.exportFilePdf(one.documentUri) })
+                                                convertLabel(one)?.let { label ->
+                                                    MenuItem(stringResource(label), XnotesIcons.exportDoc, onClick = {
+                                                        moreOpen = false
+                                                        selection.clear()
+                                                        editor.convertDocument(one.documentUri) { refreshKey++ }
+                                                    })
+                                                }
+                                            }
+                                            // Notes and PDFs merge: a canvas has no pages, a folder no one order.
+                                            val notes = selection.filter { isSyncableNoteEntry(it) }
+                                            if (notes.size >= 2 && notes.size == selection.size) {
+                                                MenuItem(stringResource(R.string.merge_ellipsis), XnotesIcons.layers, onClick = {
+                                                    moreOpen = false
+                                                    merging = notes.toList()
+                                                })
+                                            }
+                                            if (notes.isNotEmpty()) {
+                                                @Suppress("UNUSED_VARIABLE") val syncVer = editor.noteSyncManager.syncVersion
+                                                val allVisionOn = notes.all { editor.noteSyncManager.isRecognitionEnabled(entryNoteKey(it)) }
+                                                val allGitOn = allVisionOn && notes.all { editor.noteSyncManager.isGitEnabled(entryNoteKey(it)) }
+                                                MenuDivider()
+                                                MenuItem(
+                                                    stringResource(if (allVisionOn) R.string.menu_disable_vision else R.string.menu_enable_vision),
+                                                    XnotesIcons.bookOpen,
+                                                    onClick = {
+                                                        moreOpen = false
+                                                        val enable = !allVisionOn
+                                                        notes.forEach { e ->
+                                                            editor.noteSyncManager.setNoteSyncFlags(
+                                                                entryNoteKey(e),
+                                                                com.xnotes.core.util.Paths.stem(e.name),
+                                                                e.documentUri,
+                                                                recognitionEnabled = enable,
+                                                            )
+                                                        }
+                                                        editor.say(
+                                                            if (notes.size == 1) {
+                                                                context.getString(if (enable) R.string.msg_vision_enabled else R.string.msg_vision_disabled, entryLabel(notes.first()))
+                                                            } else {
+                                                                context.getString(if (enable) R.string.msg_batch_vision_enabled else R.string.msg_batch_vision_disabled, notes.size)
+                                                            },
+                                                        )
                                                     },
                                                 )
-                                            } else {
-                                                val missingRepo = notes.any {
-                                                    editor.noteSyncManager.configFor(entryNoteKey(it))?.gitRepoUrl.isNullOrBlank()
-                                                }
-                                                if (missingRepo) {
-                                                    if (notes.size == 1) {
-                                                        editingSyncEntry = notes.first() to true
-                                                    } else {
-                                                        batchGitEntries = notes.toList()
-                                                    }
-                                                } else {
-                                                    notes.forEach { e ->
-                                                        editor.noteSyncManager.setNoteSyncFlags(
-                                                            entryNoteKey(e),
-                                                            com.xnotes.core.util.Paths.stem(e.name),
-                                                            e.documentUri,
-                                                            gitEnabled = true,
-                                                        )
-                                                    }
-                                                    editor.say(
-                                                        if (notes.size == 1) {
-                                                            context.getString(R.string.msg_git_sync_enabled, entryLabel(notes.first()))
+                                                MenuItem(
+                                                    stringResource(if (allGitOn) R.string.menu_disable_git_sync else R.string.menu_enable_git_sync),
+                                                    XnotesIcons.github,
+                                                    enabled = allVisionOn,
+                                                    onClick = {
+                                                        moreOpen = false
+                                                        if (allGitOn) {
+                                                            notes.forEach { e ->
+                                                                editor.noteSyncManager.setNoteSyncFlags(
+                                                                    entryNoteKey(e),
+                                                                    com.xnotes.core.util.Paths.stem(e.name),
+                                                                    e.documentUri,
+                                                                    gitEnabled = false,
+                                                                )
+                                                            }
+                                                            editor.say(
+                                                                if (notes.size == 1) {
+                                                                    context.getString(R.string.msg_git_sync_disabled, entryLabel(notes.first()))
+                                                                } else {
+                                                                    context.getString(R.string.msg_batch_git_disabled, notes.size)
+                                                                },
+                                                            )
                                                         } else {
-                                                            context.getString(R.string.msg_batch_git_enabled, notes.size)
-                                                        },
+                                                            val missingRepo = notes.any {
+                                                                editor.noteSyncManager.configFor(entryNoteKey(it))?.gitRepoUrl.isNullOrBlank()
+                                                            }
+                                                            if (missingRepo) {
+                                                                if (notes.size == 1) {
+                                                                    editingSyncEntry = notes.first() to true
+                                                                } else {
+                                                                    batchGitEntries = notes.toList()
+                                                                }
+                                                            } else {
+                                                                notes.forEach { e ->
+                                                                    editor.noteSyncManager.setNoteSyncFlags(
+                                                                        entryNoteKey(e),
+                                                                        com.xnotes.core.util.Paths.stem(e.name),
+                                                                        e.documentUri,
+                                                                        gitEnabled = true,
+                                                                    )
+                                                                }
+                                                                editor.say(
+                                                                    if (notes.size == 1) {
+                                                                        context.getString(R.string.msg_git_sync_enabled, entryLabel(notes.first()))
+                                                                    } else {
+                                                                        context.getString(R.string.msg_batch_git_enabled, notes.size)
+                                                                    },
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                                if (notes.size == 1) {
+                                                    MenuItem(
+                                                        stringResource(R.string.menu_sync_settings),
+                                                        XnotesIcons.settings,
+                                                        onClick = { moreOpen = false; editingSyncEntry = notes.first() to false },
                                                     )
                                                 }
                                             }
-                                        },
-                                    )
-                                    if (notes.size == 1) {
-                                        MenuItem(
-                                            stringResource(R.string.menu_sync_settings),
-                                            XnotesIcons.settings,
-                                            onClick = { moreOpen = false; editingSyncEntry = notes.first() to false },
-                                        )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+        if (recapActive && recapPull.value > recapRevealPx) {
+            val pullProgress = (recapPull.value / recapThresholdPx).coerceIn(0f, 1f)
+            val ready = pullProgress >= 1f
+            val borderTint by animateColorAsState(
+                if (ready) palette.accent.toComposeColor() else palette.border.toComposeColor(),
+                tween(MS_FAST, easing = EaseSmoothOut),
+                label = "recapHintBorder",
+            )
+            val contentTint by animateColorAsState(
+                if (ready) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                tween(MS_FAST, easing = EaseSmoothOut),
+                label = "recapHintTint",
+            )
+            val chevronTurn by animateFloatAsState(
+                if (ready) 180f else 0f,
+                tween(180, easing = EaseEmphasizedStandard),
+                label = "recapHintTurn",
+            )
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        translationY = 12.dp.toPx() + recapPull.value * 0.45f
+                        alpha = (recapPull.value / recapFadeSpanPx).coerceIn(0f, 1f)
+                        val s = 0.96f + 0.04f * pullProgress
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(CircleShape)
+                    .background(palette.surface.toComposeColor())
+                    .border(1.dp, borderTint, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    XnotesIcons.chevronDown,
+                    contentDescription = null,
+                    tint = contentTint,
+                    modifier = Modifier.size(16.dp).graphicsLayer {
+                        rotationZ = chevronTurn
+                    },
+                )
+                Text(
+                    stringResource(if (ready) R.string.recent_release_for_recap else R.string.recent_pull_down_hint),
+                    color = contentTint,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (ready) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                )
             }
         }
         CreateButton(

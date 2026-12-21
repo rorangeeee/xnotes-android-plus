@@ -158,6 +158,7 @@ private fun DialogSheet(width: Dp, gap: Dp, content: @Composable ColumnScope.() 
         Column(
             Modifier
                 .width(width)
+                .dialogEntrance()
                 .clip(shape)
                 .background(panelColors().sheet)
                 .border(1.dp, LocalPalette.current.border.toComposeColor(), shape)

@@ -1,6 +1,7 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /** Preferences over the note, from the tray: the same pane as on Home, so the note stays as it was. */
 @Composable
-internal fun PreferencesSheet(
+internal fun AnimatedVisibilityScope.PreferencesSheet(
     editor: Editor,
     top: Dp,
     onImportCodeTheme: () -> Unit,
@@ -45,6 +46,7 @@ internal fun PreferencesSheet(
         Box(
             Modifier
                 .align(Alignment.TopEnd)
+                .animateEnterExit(enter = sheetEnterFromEnd(), exit = sheetExitToEnd())
                 .padding(top = top + 8.dp, end = 8.dp, bottom = 8.dp)
                 .width(minOf(maxWidth - 16.dp, 640.dp))
                 .fillMaxHeight()

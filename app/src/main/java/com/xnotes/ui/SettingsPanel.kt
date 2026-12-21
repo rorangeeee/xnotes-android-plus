@@ -3,6 +3,8 @@ package com.xnotes.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,10 +39,16 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -52,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.ui.glass.drawGlassBead
+import com.xnotes.ui.glass.glass
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.nested
@@ -121,9 +131,9 @@ internal fun <P> PanelPages(page: P, depth: (P) -> Int, content: @Composable Col
         targetState = page,
         transitionSpec = {
             val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
-            (slideInHorizontally(tween(PAGE_MS)) { w -> dir * w / 6 } + fadeIn(tween(PAGE_MS))) togetherWith
-                (slideOutHorizontally(tween(PAGE_MS)) { w -> -dir * w / 6 } + fadeOut(tween(PAGE_MS / 2))) using
-                SizeTransform { _, _ -> tween(PAGE_MS) }
+            (slideInHorizontally(tween(PAGE_MS, easing = EaseEmphasizedDecelerate)) { w -> dir * w / 6 } + fadeIn(tween(180, easing = EaseSmoothOut))) togetherWith
+                (slideOutHorizontally(tween(150, easing = EaseEmphasizedAccelerate)) { w -> -dir * w / 6 } + fadeOut(tween(110, easing = EaseEmphasizedAccelerate))) using
+                SizeTransform { _, _ -> tween(240, easing = EaseEmphasizedStandard) }
         },
         label = "settingsPage",
     ) { p -> Column(Modifier.fillMaxWidth()) { content(p) } }
@@ -230,18 +240,32 @@ internal fun RoundButton(icon: ImageVector, label: String, size: Dp = 44.dp, ena
 @Composable
 internal fun PanelChip(text: String, selected: Boolean = false, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val fg = when {
-        !enabled -> palette.disabled
-        selected -> palette.selectionForeground
-        else -> palette.text
-    }.toComposeColor()
+    val fg by animateColorAsState(
+        when {
+            !enabled -> palette.disabled
+            selected -> palette.selectionForeground
+            else -> palette.text
+        }.toComposeColor(),
+        tween(MS_FAST, easing = EaseSmoothOut),
+        label = "chipFg",
+    )
+    val bg by animateColorAsState(
+        if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent,
+        tween(MS_FAST, easing = EaseSmoothOut),
+        label = "chipBg",
+    )
+    val edge by animateColorAsState(
+        (if (selected) palette.accent else palette.border).toComposeColor(),
+        tween(MS_FAST, easing = EaseSmoothOut),
+        label = "chipEdge",
+    )
     val shape = MaterialTheme.shapes.small
     Row(
         Modifier
             .height(30.dp)
             .clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), shape)
+            .background(bg)
+            .border(1.dp, edge, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -252,7 +276,7 @@ internal fun PanelChip(text: String, selected: Boolean = false, icon: ImageVecto
     }
 }
 
-/** A row of [count] equal segments, the [selected] one filled; [segment] draws each. [sunken] on a card, not on the sheet. */
+/** A row of [count] equal segments with a sliding pill behind the [selected] one; [segment] draws each. [sunken] on a card, not on the sheet. */
 @Composable
 internal fun PanelSegmented(
     count: Int,
@@ -265,28 +289,52 @@ internal fun PanelSegmented(
     val palette = LocalPalette.current
     val outer = if (sunken) MaterialTheme.shapes.small else MaterialTheme.shapes.medium
     val inner = outer.nested(3.dp, LocalDensity.current)
-    Row(
+    val pillColor = palette.selectionBackground.toComposeColor()
+    val glassy = !sunken && com.xnotes.ui.glass.glassHere()
+    val safeCount = count.coerceAtLeast(1)
+    val pos by animateFloatAsState(
+        selected.coerceIn(0, safeCount - 1).toFloat(),
+        tween(220, easing = EaseEmphasizedStandard),
+        label = "segPos",
+    )
+    Box(
         Modifier
             .fillMaxWidth()
-            .clip(outer)
             .then(
-                if (sunken) Modifier.background(panelColors().well).border(1.dp, palette.border.toComposeColor(), outer)
-                else Modifier.background(panelColors().card),
+                when {
+                    glassy -> Modifier.glass(outer, sheet = false, lifted = true)
+                    sunken -> Modifier.clip(outer).background(panelColors().well).border(1.dp, palette.border.toComposeColor(), outer)
+                    else -> Modifier.clip(outer).background(panelColors().card)
+                },
             )
+            .clip(outer)
             .padding(3.dp),
     ) {
-        for (i in 0 until count) {
-            val on = i == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(height)
-                    .clip(inner)
-                    .background(if (on) palette.selectionBackground.toComposeColor() else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(i) }
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) { segment(i, on) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val segW = size.width / safeCount
+                    if (glassy) {
+                        drawGlassBead(Offset(pos * segW, 0f), Size(segW, size.height), pillColor, palette.isDark)
+                    } else {
+                        val outline = inner.createOutline(Size(segW, size.height), layoutDirection, this)
+                        translate(left = pos * segW) { drawOutline(outline, pillColor) }
+                    }
+                },
+        ) {
+            for (i in 0 until count) {
+                val on = i == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(height)
+                        .clip(inner)
+                        .clickable(role = Role.Tab) { onSelect(i) }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) { segment(i, on) }
+            }
         }
     }
 }
@@ -296,9 +344,14 @@ internal fun PanelSegmented(
 internal fun PanelSegmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, height: Dp = 34.dp, sunken: Boolean = true) {
     val palette = LocalPalette.current
     PanelSegmented(options.size, selected, onSelect, height, sunken) { i, on ->
+        val fg by animateColorAsState(
+            (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+            tween(MS_FAST, easing = EaseSmoothOut),
+            label = "segFg",
+        )
         Text(
             options[i],
-            color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+            color = fg,
             fontSize = 13.sp,
             fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,

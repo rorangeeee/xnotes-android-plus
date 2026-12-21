@@ -2,7 +2,12 @@ package com.xnotes.ui.glass
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.TransformOrigin
+import com.xnotes.ui.EaseEmphasizedAccelerate
+import com.xnotes.ui.EaseEmphasizedDecelerate
+import com.xnotes.ui.MS_MENU
+import com.xnotes.ui.MS_MENU_EXIT
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -83,6 +88,7 @@ internal class GlassMenuEntry {
     var container by mutableStateOf(Color.Unspecified)
     var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
     var pinned by mutableStateOf(false)
+    var expanded by mutableStateOf(false)
 }
 
 /**
@@ -103,18 +109,22 @@ internal fun GlassMenu(
     val entry = remember { GlassMenuEntry() }
     // A box of no size beside the content reads the bounds of the layout the menu hangs off.
     Box(Modifier.onGloballyPositioned { c -> entry.anchor = (c.parentLayoutCoordinates ?: c).boundsInWindow() })
-    if (!expanded) return
     val locals = currentCompositionLocalContext
     SideEffect {
-        entry.offset = offset
-        entry.locals = locals
-        entry.onDismiss = onDismissRequest
-        entry.container = container
-        entry.content = content
-        entry.pinned = pinned
+        entry.expanded = expanded
+        if (expanded) {
+            entry.offset = offset
+            entry.locals = locals
+            entry.onDismiss = onDismissRequest
+            entry.container = container
+            entry.content = content
+            entry.pinned = pinned
+        }
+    }
+    LaunchedEffect(menus, entry, expanded) {
+        if (expanded && entry !in menus.open) menus.open.add(entry)
     }
     DisposableEffect(menus, entry) {
-        menus.open.add(entry)
         onDispose { menus.open.remove(entry) }
     }
 }
@@ -128,11 +138,11 @@ fun GlassMenuLayer(menus: GlassMenus) {
     val open = menus.open
     if (open.isEmpty()) return
     var host by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    BackHandler(enabled = open.lastOrNull()?.pinned != true) { open.lastOrNull()?.onDismiss?.invoke() }
+    BackHandler(enabled = open.any { it.expanded && !it.pinned }) { open.lastOrNull { it.expanded && !it.pinned }?.onDismiss?.invoke() }
     Box(Modifier.fillMaxSize().onGloballyPositioned { host = it }) {
         for (entry in open) key(entry) {
             // A touch anywhere off the menu closes it and goes no further, as it would off a popup.
-            if (!entry.pinned) Box(
+            if (entry.expanded && !entry.pinned) Box(
                 Modifier.fillMaxSize().pointerInput(entry) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false).consume()
@@ -140,19 +150,28 @@ fun GlassMenuLayer(menus: GlassMenus) {
                     }
                 },
             )
-            GlassMenuSheet(entry, host)
+            GlassMenuSheet(entry, host) {
+                if (!entry.expanded) open.remove(entry)
+            }
         }
     }
 }
 
 @Composable
-private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
+private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?, onClosed: () -> Unit) {
     val locals = entry.locals ?: return
     val shape = MaterialTheme.shapes.large
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
+    LaunchedEffect(entry.expanded) {
+        if (entry.expanded) {
+            rise.animateTo(1f, tween(MS_MENU, easing = EaseEmphasizedDecelerate))
+        } else {
+            rise.animateTo(0f, tween(MS_MENU_EXIT, easing = EaseEmphasizedAccelerate))
+            if (!entry.expanded) onClosed()
+        }
+    }
     val glassy = glassHere()
     val edge = LocalPalette.current.border.toComposeColor()
     // Glass where the page passes under it; otherwise the solid sheet a popup menu had.
@@ -163,12 +182,20 @@ private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
                 Modifier
                     .placeBy(entry, host, density.run { EDGE.roundToPx() }, rtl)
                     .graphicsLayer {
-                        alpha = rise.value.coerceIn(0f, 1f)
-                        translationY = (1f - rise.value) * -10.dp.toPx()
+                        val t = rise.value.coerceIn(0f, 1f)
+                        alpha = t
+                        val s = 0.96f + 0.04f * t
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        translationY = (1f - t) * -8.dp.toPx()
                     }
                     .then(sheet)
                     .clip(shape)
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                    .then(
+                        if (entry.expanded) Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                        else Modifier,
+                    )
                     // As material's dropdown does: as wide as the widest row, so rows that fill the width stop there.
                     .width(IntrinsicSize.Max)
                     .verticalScroll(rememberScrollState())

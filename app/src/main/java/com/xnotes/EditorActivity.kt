@@ -20,8 +20,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.graphics.graphicsLayer
+import com.xnotes.ui.EaseEmphasizedAccelerate
+import com.xnotes.ui.EaseEmphasizedDecelerate
+import com.xnotes.ui.EaseSmoothOut
+import com.xnotes.ui.PreferencesSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -212,6 +222,10 @@ class EditorActivity : ComponentActivity() {
                 ed.prewarmBackstage() // warm recents/explorer caches so the first backstage open is instant
             }
             XnotesTheme(ed.palette, ed.cornerStyle) {
+                val launchReveal = remember { Animatable(0f) }
+                LaunchedEffect(ready) {
+                    if (ready) launchReveal.animateTo(1f, tween(300, easing = EaseEmphasizedDecelerate))
+                }
                 CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook, com.xnotes.ui.glass.LocalGlassLook provides ed.glassLook) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (ready) {
@@ -223,12 +237,21 @@ class EditorActivity : ComponentActivity() {
                                 onImportConsumed = { pendingImport = null },
                             )
                             SideEffect { launched = true }
+                            if (!glitch && launchReveal.value < 0.999f) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = (1f - launchReveal.value).coerceIn(0f, 1f) }
+                                        .background(ed.palette.desk.toComposeColor()),
+                                )
+                            }
                         }
                         if (glitch) {
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = !ready,
                                 enter = androidx.compose.animation.EnterTransition.None,
-                                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(280)),
+                                exit = fadeOut(tween(260, easing = EaseEmphasizedAccelerate)) +
+                                    scaleOut(tween(260, easing = EaseEmphasizedAccelerate), targetScale = 1.03f),
                             ) {
                                 com.xnotes.ui.XnotesLoader()
                             }
@@ -1265,20 +1288,43 @@ private fun EditorScreen(
                     window.keepScreenOn = keepAwake
                     onDispose { window.keepScreenOn = false }
                 }
+                val noteReveal = remember { Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    noteReveal.animateTo(1f, tween(220, easing = EaseEmphasizedDecelerate))
+                }
+                val tabStripShown = com.xnotes.ui.stripShown(tabs, editor.tray)
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabBar(editor, tabBar, onClose = ::closeTabs)
+                        AnimatedVisibility(
+                            visible = tabStripShown,
+                            enter = slideInVertically(tween(220, easing = EaseEmphasizedDecelerate)) { -it } + fadeIn(tween(180, easing = EaseSmoothOut)),
+                            exit = slideOutVertically(tween(160, easing = EaseEmphasizedAccelerate)) { -it } + fadeOut(tween(120, easing = EaseEmphasizedAccelerate)),
+                        ) {
+                            com.xnotes.ui.TabBar(editor, tabBar, onClose = ::closeTabs)
+                        }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             CompositionLocalProvider(
                                 com.xnotes.ui.LocalClosePaneLabel provides if (tabs.enabled) R.string.tab_out_of_split else R.string.close_pane,
                             ) { SplitHost(editor, actions) }
                         }
                     }
-                    if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.TabDragLayer(editor, tabBar)
-                    if (editor.tray.preferencesOpen) {
-                        com.xnotes.ui.PreferencesSheet(
+                    if (noteReveal.value < 0.995f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = (1f - noteReveal.value) * 0.9f }
+                                .background(editor.palette.desk.toComposeColor()),
+                        )
+                    }
+                    if (tabStripShown) com.xnotes.ui.TabDragLayer(editor, tabBar)
+                    AnimatedVisibility(
+                        visible = editor.tray.preferencesOpen,
+                        enter = fadeIn(tween(180, easing = EaseSmoothOut)),
+                        exit = fadeOut(tween(150, easing = EaseEmphasizedAccelerate)),
+                    ) {
+                        PreferencesSheet(
                             editor,
-                            top = if (com.xnotes.ui.stripShown(tabs, editor.tray)) com.xnotes.ui.STRIP_H else 0.dp,
+                            top = if (tabStripShown) com.xnotes.ui.STRIP_H else 0.dp,
                             onImportCodeTheme = importCodeTheme,
                             onImportFont = importFont,
                             onBackup = backup,
@@ -1950,7 +1996,11 @@ private fun EditorPane(
                     SideEffect { editor.setPanelCover(panelPx) }
                     Box(Modifier.fillMaxSize()) {
                         page(Modifier.fillMaxWidth())
-                        if (editor.sidebarVisible) {
+                        AnimatedVisibility(
+                            visible = editor.sidebarVisible,
+                            enter = com.xnotes.ui.panelEnterFromStart(),
+                            exit = com.xnotes.ui.panelExitToStart(),
+                        ) {
                             val clear = Modifier.padding(com.xnotes.ui.LocalToolbarCover.current)
                             panel(if (floatingPanel) clear.padding(8.dp) else clear)
                         }

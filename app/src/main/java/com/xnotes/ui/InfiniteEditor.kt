@@ -199,6 +199,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     var outOfMemory by mutableStateOf(false)
         private set
 
+    private val writingStats = com.xnotes.platform.WritingStatsStore.shared(appContext)
+
     /** Fired after any edit that makes the document dirty, so the host can schedule an autosave. */
     var onContentChanged: (() -> Unit)? = null
 
@@ -1954,7 +1956,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         val front = frontInk
         frontInk = false
         if (!front) {
-            if (wandEnabled && stroke.tool.isStroke) holdEphemeral(stroke) else commitItem(stroke)
+            if (wandEnabled && stroke.tool.isStroke) {
+                holdEphemeral(stroke)
+            } else {
+                writingStats.recordStroke(stroke, document.dpi)
+                commitItem(stroke)
+            }
             return
         }
         pad.freeze()
@@ -1974,6 +1981,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         // Its triangles are held until the pad is opaque, so the canvas cannot draw the stroke
         // while the pad is also showing it. Everything else about the commit happens now.
         heldItems = heldItems + stroke
+        writingStats.recordStroke(stroke, document.dpi)
         commitItem(stroke)
         captureBehindStroke()
     }

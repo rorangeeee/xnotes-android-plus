@@ -5,7 +5,9 @@ import com.xnotes.ui.glass.drawGlassBead
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -367,18 +369,22 @@ internal fun ToolbarIcon(
 ) {
     val palette = LocalPalette.current
     val bar = LocalBar.current
-    val tint = when {
-        !enabled -> palette.disabled.toComposeColor()
-        active -> palette.selectionForeground.toComposeColor()
-        else -> palette.textDim.toComposeColor()
-    }
+    val tint by animateColorAsState(
+        when {
+            !enabled -> palette.disabled.toComposeColor()
+            active -> palette.selectionForeground.toComposeColor()
+            else -> palette.textDim.toComposeColor()
+        },
+        tween(MS_FAST, easing = EaseSmoothOut),
+        label = "toolTint",
+    )
     val circle = palette.selectionBackground.toComposeColor()
     // As glass a button's own mark is the same bead the gliding one is.
     val bead = glassHere()
     // No ripple: the circle is the feedback, and a white flash over it reads as a glitch.
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.85f else 1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), label = "toolPress")
+    val press by animateFloatAsState(if (pressed) 0.88f else 1f, tween(110, easing = EaseSmoothOut), label = "toolPress")
     Tooltip(contentDescription, hint = hint, shortcut = shortcut) {
         Box(
             Modifier.size(bar.button).clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
@@ -425,10 +431,12 @@ internal fun Swatch(
     onClick: () -> Unit,
 ) {
     val bar = LocalBar.current
+    val scale by animateFloatAsState(if (active) 1.06f else 1f, tween(160, easing = EaseEmphasizedDecelerate), label = "swatchScale")
     Box(
         modifier = Modifier
             .then(if (bar.vertical) Modifier.padding(vertical = 3.dp) else Modifier.padding(horizontal = 3.dp))
             .size(bar.swatch)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .then(if (drag != null && ink != null) Modifier.colorDragSource(drag, ink, bar.vertical) else Modifier)
             // The selection ring takes the swatch's own colour, not the theme accent.
             .then(if (active) Modifier.border(2.dp, color, CircleShape) else Modifier)

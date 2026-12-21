@@ -178,6 +178,8 @@ class InteractionController(
     private val onAddPageAtEnd: () -> Unit = {},
     /** A short haptic tick (e.g. the overscroll pull crossed the add-page threshold). */
     private val onHaptic: () -> Unit = {},
+    /** Fired when a non-ephemeral stroke is committed to a page (before commit-time simplification). */
+    private val onStrokeCommitted: (Stroke, Int) -> Unit = { _, _ -> },
 ) {
     /** Whether the system clipboard currently holds an image (provided by the host). */
     var clipboardHasImage: () -> Boolean = { false }
@@ -1592,6 +1594,7 @@ class InteractionController(
 
     /** Add a finished stroke to its page and its cache; returns the command that undoes it. */
     private fun fileStroke(stroke: Stroke, pageIndex: Int): Command {
+        onStrokeCommitted(stroke, pageIndex)
         simplifyForCommit(stroke)
         val page = state.document.pages[pageIndex]
         page.items.add(stroke)
