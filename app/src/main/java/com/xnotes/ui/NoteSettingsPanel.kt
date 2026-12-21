@@ -122,6 +122,14 @@ private fun NotePanel(
 ) {
     var page by remember { mutableStateOf(NotePage.HOME) }
     LaunchedEffect(page) { onPage(page) }
+    // While Sync is open its text fields own typing and Delete instead of the pane's shortcuts.
+    DisposableEffect(editor, page) {
+        val wantsKeys = page == NotePage.SYNC
+        if (wantsKeys) editor.panelFieldFocused = true
+        onDispose {
+            if (wantsKeys) editor.panelFieldFocused = false
+        }
+    }
     // Each trip in from the front page reads the page as it is now, since the panel can turn pages.
     var visit by remember { mutableIntStateOf(0) }
     val styles = remember(visit) { StylesState(editor) }
