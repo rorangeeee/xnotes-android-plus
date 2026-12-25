@@ -9,12 +9,13 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.core.vector.VectorContour
 
 /**
- * Wraps a [Renderer] to invert canonical light-paper ink colors (HSL lightness `L' = 1 - L`)
- * and swap highlighter blend modes (`MULTIPLY` <-> `SCREEN`) when rendering onto dark paper.
+ * Wraps a [Renderer] to adapt canonical light-paper ink colors via [AdaptiveColor.invertLightness]
+ * (near-grayscale and extreme near-black/near-white colors only) and swap highlighter blend modes
+ * (`MULTIPLY` <-> `SCREEN`) when rendering onto dark paper.
  *
  * Photos ([drawImage]), paper backgrounds ([fillBackground]), and raw raster blits ([drawRaster])
  * pass through unchanged. Special painters (neon cores, audio pills) inspect [darkInk] and call
- * [raw] to bypass double-inversion or keep white-hot cores bright.
+ * [raw] to bypass double-adaptation or keep white-hot cores bright.
  */
 class DarkInkRenderer(private val delegate: Renderer) : Renderer {
 

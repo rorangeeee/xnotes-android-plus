@@ -7,14 +7,14 @@ import com.xnotes.core.model.Rgba
 object InkPalette {
     private fun hex(rgb: Int) = Rgba((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, 255)
 
-    /** The canonical toolbar swatches in light-paper space; dark/OLED derives its view by inverting HSL lightness. */
+    /** The canonical toolbar swatches in light-paper space; dark/OLED adapts near-gray and extreme swatches only. */
     val light = listOf(
         hex(0xD6336C), hex(0x1A1726), hex(0x5B3FD6), hex(0x0F8A8A), hex(0xB7791F),
         hex(0x1E8C45), hex(0xD93030), hex(0x2457E0), hex(0xE0661A), hex(0x5E9A0A),
         hex(0x0A84C2), hex(0x6E6E78), hex(0x8B5A2E), hex(0x283C8C), hex(0xECECEC),
     )
 
-    /** Exact HSL lightness-inverses of [light], shown on dark/OLED chrome and dark paper. */
+    /** Adaptive dark/OLED view of [light] (chromatic mid-range swatches stay unchanged). */
     val dark: List<Rgba> = light.map { AdaptiveColor.invertLightness(it) }
 
     /** Canonical unified preset swatches (light-paper space). */

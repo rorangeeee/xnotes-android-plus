@@ -15,6 +15,7 @@ import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
+import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.vector.VectorContour
@@ -49,26 +50,54 @@ class AdaptiveColorTest {
     }
 
     @Test
-    fun lightPurple70PercentInvertsToDarkPurple30PercentPreservingHueAndSat() {
-        // Light purple: H ≈ 270°, S ≈ 60%, L = 70%
-        val lightPurple = Rgba(179, 133, 224, 200)
-        val darkPurple = AdaptiveColor.invertLightness(lightPurple)
+    fun midRangeChromaticColorsStayUnchanged() {
+        val accentLight = Rgba(0x8E, 0x7A, 0xFF, 255) // #8E7AFF
+        val accentDark = Rgba(0x40, 0x00, 0x9E, 255) // #40009E
+        val lightPurple = Rgba(179, 133, 224, 200) // #B385E0
 
-        assertEquals(Rgba(77, 31, 122, 200), darkPurple)
+        for (c in listOf(accentLight, accentDark, lightPurple)) {
+            assertFalse(AdaptiveColor.shouldAdapt(c))
+            assertEquals(c, AdaptiveColor.invertLightness(c))
+        }
 
-        val h1 = rgbToHsl(lightPurple)
-        val h2 = rgbToHsl(darkPurple)
-        assertEquals(h1[0], h2[0], 0.5)
-        assertEquals(h1[1], h2[1], 0.01)
-        assertEquals(1.0 - h1[2], h2[2], 0.01)
+        // In InkPalette.light, only the 3 near-grayscale swatches adapt (#1A1726, #6E6E78, #ECECEC).
+        val adapted = InkPalette.light.filter { AdaptiveColor.shouldAdapt(it) }
+        assertEquals(
+            listOf(Rgba(0x1A, 0x17, 0x26), Rgba(0x6E, 0x6E, 0x78), Rgba(0xEC, 0xEC, 0xEC)),
+            adapted,
+        )
+        for (c in InkPalette.light) {
+            if (!AdaptiveColor.shouldAdapt(c)) {
+                assertEquals(c, AdaptiveColor.invertLightness(c))
+            }
+        }
     }
 
     @Test
-    fun endpointsGraysAndPureSaturatedHuesBehaveAsExpected() {
+    fun nearGrayscaleAndExtremeLightnessInvertPreservingHueAndSat() {
         assertEquals(Rgba(255, 255, 255, 255), AdaptiveColor.invertLightness(Rgba(0, 0, 0, 255)))
         assertEquals(Rgba(0, 0, 0, 128), AdaptiveColor.invertLightness(Rgba(255, 255, 255, 128)))
         assertEquals(Rgba(205, 205, 205, 255), AdaptiveColor.invertLightness(Rgba(50, 50, 50, 255)))
-        // Pure hues at L = 50% remain identical.
+
+        // Extreme near-black chromatic blue (#0A1642, L ≈ 14.9%) inverts cleanly.
+        val midnight = Rgba(0x0A, 0x16, 0x42, 200)
+        assertTrue(AdaptiveColor.shouldAdapt(midnight))
+        val midnightInverted = AdaptiveColor.invertLightness(midnight)
+        assertEquals(Rgba(189, 201, 245, 200), midnightInverted)
+        val m1 = rgbToHsl(midnight)
+        val m2 = rgbToHsl(midnightInverted)
+        assertEquals(m1[0], m2[0], 0.5)
+        assertEquals(m1[1], m2[1], 0.01)
+        assertEquals(1.0 - m1[2], m2[2], 0.01)
+
+        // Extreme near-white chromatic sky (#D6F0FF, L ≈ 92.0%) inverts cleanly.
+        val iceSky = Rgba(0xD6, 0xF0, 0xFF, 255)
+        assertTrue(AdaptiveColor.shouldAdapt(iceSky))
+        val iceInverted = AdaptiveColor.invertLightness(iceSky)
+        assertEquals(Rgba(0, 26, 41, 255), iceInverted)
+        assertEquals(ColorMath.rgbToHsv(iceSky)[0], ColorMath.rgbToHsv(iceInverted)[0], 1.0)
+
+        // Pure hues at L = 50% stay identical.
         assertEquals(Rgba(255, 0, 0, 255), AdaptiveColor.invertLightness(Rgba(255, 0, 0, 255)))
         assertEquals(Rgba(255, 255, 0, 255), AdaptiveColor.invertLightness(Rgba(255, 255, 0, 255)))
         assertEquals(Rgba(0, 0, 255, 255), AdaptiveColor.invertLightness(Rgba(0, 0, 255, 255)))
@@ -81,20 +110,21 @@ class AdaptiveColorTest {
             for (g in steps) {
                 for (b in steps) {
                     val c = Rgba(r, g, b, 213)
+                    val adapts = AdaptiveColor.shouldAdapt(c)
                     val once = AdaptiveColor.invertLightness(c)
                     val twice = AdaptiveColor.invertLightness(once)
                     assertEquals(c, twice)
-                    val hsl1 = rgbToHsl(c)
-                    val hsl2 = rgbToHsl(once)
-                    assertTrue(abs(hsl2[2] - (1.0 - hsl1[2])) <= 0.01)
+                    assertEquals(adapts, AdaptiveColor.shouldAdapt(once))
+                    if (adapts) {
+                        val hsl1 = rgbToHsl(c)
+                        val hsl2 = rgbToHsl(once)
+                        assertTrue(abs(hsl2[2] - (1.0 - hsl1[2])) <= 0.01)
+                    } else {
+                        assertEquals(c, once)
+                    }
                 }
             }
         }
-        // Sanity check helper compatibility with HSV hue on saturated colors.
-        val sample = Rgba(214, 51, 108, 255)
-        val hsv1 = ColorMath.rgbToHsv(sample)
-        val hsv2 = ColorMath.rgbToHsv(AdaptiveColor.invertLightness(sample))
-        assertEquals(hsv1[0], hsv2[0], 1.0)
     }
 
     @Test
@@ -116,22 +146,24 @@ class AdaptiveColorTest {
     }
 
     @Test
-    fun darkInkRendererInvertsInkSwapsBlendAndPreservesRawAndImages() {
+    fun darkInkRendererAdaptsNeutralsExtremesAndBlendWhileKeepingChromaticColorsAndImages() {
         val rec = RecordingRenderer()
         val dark = DarkInkRenderer(rec)
-        val lightPurple = Rgba(179, 133, 224, 255)
-        val expectedDarkPurple = AdaptiveColor.invertLightness(lightPurple)
+        val midPurple = Rgba(0x8E, 0x7A, 0xFF, 255)
+        val deepPurple = Rgba(0x40, 0x00, 0x9E, 255)
+        val midnight = Rgba(0x0A, 0x16, 0x42, 255)
 
-        dark.fillRect(Rect(0.0, 0.0, 10.0, 10.0), lightPurple)
+        dark.fillRect(Rect(0.0, 0.0, 10.0, 10.0), midPurple)
+        dark.fillRect(Rect(0.0, 0.0, 10.0, 10.0), midnight)
         dark.fillBackground(Rect(0.0, 0.0, 10.0, 10.0), Rgba(20, 20, 20, 255))
-        dark.strokeRect(Rect(0.0, 0.0, 10.0, 10.0), Pen(lightPurple, width = 2.0))
+        dark.strokeRect(Rect(0.0, 0.0, 10.0, 10.0), Pen(deepPurple, width = 2.0))
         dark.drawTextRun("hi", 0.0, 10.0, FontSpec(12.0), Rgba(28, 28, 28, 255))
         dark.saveLayerBlended(Rect(0.0, 0.0, 10.0, 10.0), 0.5, BlendMode.MULTIPLY)
         dark.drawImage(ImageData(File("photo.png"), 10, 10), Rect(0.0, 0.0, 10.0, 10.0))
 
-        assertEquals(expectedDarkPurple, rec.fills.single())
+        assertEquals(listOf(midPurple, AdaptiveColor.invertLightness(midnight)), rec.fills)
         assertEquals(Rgba(20, 20, 20, 255), rec.backgrounds.single())
-        assertEquals(expectedDarkPurple, rec.strokes.single())
+        assertEquals(deepPurple, rec.strokes.single())
         assertEquals(AdaptiveColor.invertLightness(Rgba(28, 28, 28, 255)), rec.texts.single())
         assertEquals(BlendMode.SCREEN, rec.blends.single())
         assertEquals(1, rec.images)
@@ -142,7 +174,7 @@ class AdaptiveColorTest {
         val neonRec = RecordingRenderer()
         val neonStroke = Stroke(
             tool = Tool.PEN,
-            config = ToolConfig(baseWidth = 4.0, rgba = lightPurple, neon = true, neonStrength = 0.5),
+            config = ToolConfig(baseWidth = 4.0, rgba = midPurple, neon = true, neonStrength = 0.5),
             samples = listOf(Sample(0.0, 0.0, 1.0), Sample(10.0, 0.0, 1.0), Sample(20.0, 0.0, 1.0)),
         )
         neonStroke.paint(DarkInkRenderer(neonRec))
@@ -150,18 +182,26 @@ class AdaptiveColorTest {
     }
 
     @Test
-    fun itemMesherInvertsColorsSwapsHighlighterPassAndKeepsNeonCoreAndAudio() {
-        val lightPurple = Rgba(179, 133, 224, 255)
-        val expectedDarkPurple = AdaptiveColor.invertLightness(lightPurple)
+    fun itemMesherAdaptsSelectivelySwapsHighlighterPassAndKeepsNeonCoreAndAudio() {
+        val midPurple = Rgba(0x8E, 0x7A, 0xFF, 255)
+        val midnight = Rgba(0x0A, 0x16, 0x42, 255)
+        val expectedMidnightDark = AdaptiveColor.invertLightness(midnight)
 
-        val pen = Stroke(
+        val chromaticPen = Stroke(
             tool = Tool.PEN,
-            config = ToolConfig(baseWidth = 3.0, rgba = lightPurple),
+            config = ToolConfig(baseWidth = 3.0, rgba = midPurple),
             samples = listOf(Sample(0.0, 0.0, 1.0), Sample(20.0, 10.0, 1.0), Sample(40.0, 0.0, 1.0)),
         )
-        val penDark = ItemMesher.mesh(pen, darkInk = true)
+        assertEquals(midPurple, ItemMesher.mesh(chromaticPen, darkInk = true)!!.parts.single().color)
+
+        val extremePen = Stroke(
+            tool = Tool.PEN,
+            config = ToolConfig(baseWidth = 3.0, rgba = midnight),
+            samples = listOf(Sample(0.0, 0.0, 1.0), Sample(20.0, 10.0, 1.0), Sample(40.0, 0.0, 1.0)),
+        )
+        val penDark = ItemMesher.mesh(extremePen, darkInk = true)
         assertNotNull(penDark)
-        assertEquals(expectedDarkPurple, penDark!!.parts.single().color)
+        assertEquals(expectedMidnightDark, penDark!!.parts.single().color)
 
         val hl = Stroke(
             tool = Tool.HIGHLIGHTER,
@@ -173,17 +213,17 @@ class AdaptiveColorTest {
 
         val neon = Stroke(
             tool = Tool.PEN,
-            config = ToolConfig(baseWidth = 4.0, rgba = lightPurple, neon = true),
+            config = ToolConfig(baseWidth = 4.0, rgba = midPurple, neon = true),
             samples = listOf(Sample(0.0, 0.0, 1.0), Sample(20.0, 0.0, 1.0), Sample(40.0, 0.0, 1.0)),
         )
         val neonDark = ItemMesher.mesh(neon, darkInk = true)!!
         val glow = neonDark.parts.single().glow!!
-        assertEquals(expectedDarkPurple, neonDark.parts.single().color)
+        assertEquals(midPurple, neonDark.parts.single().color)
         assertEquals(Rgba(255, 255, 255, 255), glow.coreColor)
 
-        val shape = ShapeItem(ShapeKind.ROUNDED_RECT, Pt(0.0, 0.0), Pt(40.0, 40.0), strokeRgba = lightPurple, strokeWidth = 2.0)
+        val shape = ShapeItem(ShapeKind.ROUNDED_RECT, Pt(0.0, 0.0), Pt(40.0, 40.0), strokeRgba = midnight, strokeWidth = 2.0)
         val shapeDark = ItemMesher.mesh(shape, darkInk = true)!!
-        assertTrue(shapeDark.parts.any { it.color == expectedDarkPurple })
+        assertTrue(shapeDark.parts.any { it.color == expectedMidnightDark })
 
         val audioLook = AudioLook.of(
             primary = Rgba(10, 100, 200, 255),
