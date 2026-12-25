@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -139,9 +137,9 @@ import java.util.Date
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val CONFLICT_COLOR = Color(0xFFD97706)
-private val ERROR_COLOR = Color(0xFFD32F2F)
-private val OK_COLOR = Color(0xFF2E7D32)
+internal val CONFLICT_COLOR = Color(0xFFD97706)
+internal val ERROR_COLOR = Color(0xFFD32F2F)
+internal val OK_COLOR = Color(0xFF2E7D32)
 private val HTML_COMMENT_LINE = Regex("""^\s*<!--.*-->\s*$""")
 private val MD_LINK_TARGET = Regex("""\([^)\r\n]*\)""")
 private val LATIN_WORD = Regex("""[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*""")
@@ -199,6 +197,7 @@ fun ReviewPane(
         )
     } else {
         ReviewListView(
+            editor = editor,
             notebooks = notebooks,
             apiReady = apiReady,
             compact = compact,
@@ -208,6 +207,7 @@ fun ReviewPane(
             onOpenPreferences = onOpenPreferences,
             onSelect = { selectedNoteKey = it.config.noteKey },
             onOpenSettings = { editingConfigFor = it.config },
+            onRecognizeNow = { syncManager.enqueueSync(it.config.noteKey, forceReRecognize = false) },
             onGitSync = { info, force -> syncManager.enqueueGitSync(info.config.noteKey, force = force) },
             onRefresh = {
                 syncManager.checkScheduledSyncs()
@@ -219,6 +219,7 @@ fun ReviewPane(
 
 @Composable
 private fun ReviewListView(
+    editor: Editor,
     notebooks: List<ReviewNotebookInfo>,
     apiReady: Boolean,
     compact: Boolean,
@@ -228,6 +229,7 @@ private fun ReviewListView(
     onOpenPreferences: () -> Unit,
     onSelect: (ReviewNotebookInfo) -> Unit,
     onOpenSettings: (ReviewNotebookInfo) -> Unit,
+    onRecognizeNow: (ReviewNotebookInfo) -> Unit,
     onGitSync: (ReviewNotebookInfo, Boolean) -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -307,96 +309,22 @@ private fun ReviewListView(
                 }
             }
         } else {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(notebooks, key = { it.config.noteKey }) { info ->
-                    ReviewNotebookCard(
-                        info = info,
-                        onOpen = { onSelect(info) },
-                        onSettings = { onOpenSettings(info) },
-                        onGitSync = { force -> onGitSync(info, force) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReviewNotebookCard(
-    info: ReviewNotebookInfo,
-    onOpen: () -> Unit,
-    onSettings: () -> Unit,
-    onGitSync: (Boolean) -> Unit,
-) {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
-    val cfg = info.config
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, (if (cfg.gitConflict) palette.accent else palette.border).toComposeColor(), shape)
-            .clickable(onClick = onOpen)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(XnotesIcons.bookOpen, contentDescription = null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
-            Text(
-                cfg.docTitle,
-                color = palette.text.toComposeColor(),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            ReviewExplorerContent(
+                editor = editor,
+                notebooks = notebooks,
+                compact = compact,
+                onSelect = onSelect,
+                onOpenSettings = onOpenSettings,
+                onRecognizeNow = onRecognizeNow,
+                onGitSync = onGitSync,
+                modifier = Modifier.fillMaxSize(),
             )
-            StatusBadge(info)
-        }
-
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(info.markdownFileName, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            Text(stringResource(R.string.review_pages_summary, info.pageCount), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            if (info.pendingPages > 0) {
-                Text(stringResource(R.string.review_pending_summary, info.pendingPages), color = CONFLICT_COLOR, fontSize = 12.sp)
-            }
-            if (cfg.recognitionEnabled && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
-                Text("Git: ${cfg.gitTargetDir}", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            }
-        }
-
-        if (cfg.gitConflict && !cfg.conflictMessage.isNullOrBlank()) {
-            Text(cfg.conflictMessage, color = CONFLICT_COLOR, fontSize = 12.sp, lineHeight = 16.sp)
-        } else if (!cfg.lastError.isNullOrBlank()) {
-            Text(cfg.lastError, color = ERROR_COLOR, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onSettings) {
-                Text(stringResource(R.string.review_open_settings), fontSize = 12.sp)
-            }
-            if (cfg.recognitionEnabled && cfg.gitEnabled && cfg.gitRepoUrl.isNotBlank()) {
-                TextButton(enabled = info.activeState == ActiveSyncState.IDLE, onClick = { onGitSync(false) }) {
-                    Text(stringResource(R.string.sync_git_now), fontSize = 12.sp)
-                }
-                if (cfg.gitConflict) {
-                    TextButton(enabled = info.activeState == ActiveSyncState.IDLE, onClick = { onGitSync(true) }) {
-                        Text(stringResource(R.string.sync_force_sync), color = CONFLICT_COLOR, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun StatusBadge(info: ReviewNotebookInfo) {
+internal fun StatusBadge(info: ReviewNotebookInfo) {
     val (label, color) = when {
         info.activeState == ActiveSyncState.RECOGNIZING -> stringResource(R.string.sync_status_recognizing) to LocalPalette.current.accent.toComposeColor()
         info.activeState == ActiveSyncState.SYNCING_GIT -> stringResource(R.string.sync_status_syncing) to LocalPalette.current.accent.toComposeColor()

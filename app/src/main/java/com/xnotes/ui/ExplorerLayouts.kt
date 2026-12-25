@@ -91,7 +91,7 @@ internal fun galleryColumns(width: Dp, size: TileSize): Int {
 
 internal fun galleryShelf(size: TileSize): Dp = when (size) { TileSize.S -> 170.dp; TileSize.M -> 220.dp; TileSize.L -> 290.dp; TileSize.XL -> 380.dp }
 
-private val GALLERY_GAP = 28.dp
+internal val GALLERY_GAP = 28.dp
 
 internal fun timelineCard(size: TileSize): Dp = when (size) { TileSize.S -> 110.dp; TileSize.M -> 140.dp; TileSize.L -> 180.dp; TileSize.XL -> 230.dp }
 
@@ -251,7 +251,7 @@ internal fun GalleryBody(b: ExplorerBody, state: LazyGridState, columns: Int, ch
 
 /** A gallery shelf's or a section's heading: its icon or colour, label and count over a hairline running to the edge. */
 @Composable
-private fun SectionHeader(label: String, count: Int, color: com.xnotes.core.model.Rgba? = null, icon: ImageVector? = null) {
+internal fun SectionHeader(label: String, count: Int, color: com.xnotes.core.model.Rgba? = null, icon: ImageVector? = null) {
     val palette = LocalPalette.current
     Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (icon != null) Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))

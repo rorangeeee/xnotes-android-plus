@@ -1362,6 +1362,7 @@
     <string name="review_word_count">%1$d words</string>
     <string name="review_copy_code">Copy</string>
     <string name="review_copied">Copied</string>
+    <string name="review_status">Status</string>
 
     <string name="git_guide_button">Git sync guide</string>
     <string name="git_guide_title">How Git Sync settings work</string>

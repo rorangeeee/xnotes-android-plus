@@ -255,11 +255,11 @@ fun Backstage(
 }
 
 /** Width at or above which the sidebar is a persistent pane rather than a drawer. */
-private const val COMPACT_WIDTH_DP = 600
+internal const val COMPACT_WIDTH_DP = 600
 
 private val SIDEBAR_WIDTH = 264.dp
-private val RAIL_WIDTH = 80.dp
-private val PANE_GUTTER = 16.dp
+internal val RAIL_WIDTH = 80.dp
+internal val PANE_GUTTER = 16.dp
 private val DRAWER_WIDTH = 296.dp
 
 /** The sidebar's sheet floats this far off the screen's edges, as the floating toolbar does. */

@@ -1026,6 +1026,7 @@
     <string name="review_word_count">%1$d 字</string>
     <string name="review_copy_code">复制</string>
     <string name="review_copied">已复制</string>
+    <string name="review_status">状态</string>
 
     <string name="git_guide_button">Git 同步说明</string>
     <string name="git_guide_title">Git 同步参数说明</string>
