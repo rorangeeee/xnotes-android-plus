@@ -76,6 +76,16 @@ class InfiniteCanvasView @JvmOverloads constructor(
             glRenderer.onContextReady = value
         }
 
+    /** Invoked on the GL thread right after each drawn frame, for glass backdrop capture. */
+    var onFrameDrawn: (() -> Unit)?
+        get() = glRenderer.onFrameDrawn
+        set(value) {
+            glRenderer.onFrameDrawn = value
+        }
+
+    /** True while continuously rendering during a pan, pinch or fling. */
+    val isInteractive: Boolean get() = interactive
+
     /** Multisample count actually granted, for the debug readout. 0 or 1 means no MSAA. */
     val msaaSamples: Int get() = configChooser.chosenSamples
 

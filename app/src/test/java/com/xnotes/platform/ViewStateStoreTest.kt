@@ -4,6 +4,7 @@ import com.xnotes.canvas.NoteViewOverrides
 import com.xnotes.canvas.ViewOverrides
 import com.xnotes.canvas.ViewSettings
 import com.xnotes.canvas.ViewingMode
+import com.xnotes.core.infinite.Waypoint
 import com.xnotes.core.model.Rgba
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -109,5 +110,50 @@ class ViewStateStoreTest {
         ViewStateStore(json).put("auth|doc", 1.0, 0.0, 0.0, NoteViewOverrides())
         val entry = json.read().getJSONObject("auth|doc")
         assertEquals(setOf("zoom", "scrollX", "scrollY"), entry.keys().asSequence().toSet())
+    }
+
+    @Test fun canvasViewRoundTripsAndCoexistsWithNotes() {
+        val json = store()
+        val store = ViewStateStore(json)
+        val wp = Waypoint("ignored", 125.5, -340.25, 2.25)
+        store.put("auth|note1", 1.2, 10.0, 20.0, NoteViewOverrides())
+        store.putCanvas("auth|folder/canvas1", wp)
+
+        val reloaded = ViewStateStore(json)
+        val note = reloaded.get("auth|note1")!!
+        assertEquals(1.2, note.zoom, 1e-9)
+        assertNull(reloaded.getCanvas("auth|note1"))
+        assertNull(reloaded.get("auth|folder/canvas1"))
+        val canvas = reloaded.getCanvas("auth|folder/canvas1")!!
+        assertEquals(125.5, canvas.cx, 1e-9)
+        assertEquals(-340.25, canvas.cy, 1e-9)
+        assertEquals(2.25, canvas.zoom, 1e-9)
+
+        // Invalid / non-positive zoom is ignored.
+        reloaded.putCanvas("auth|bad1", Waypoint("", 1.0, 2.0, 0.0))
+        reloaded.putCanvas("auth|bad2", Waypoint("", Double.NaN, 2.0, 1.0))
+        assertNull(ViewStateStore(json).getCanvas("auth|bad1"))
+        assertNull(ViewStateStore(json).getCanvas("auth|bad2"))
+
+        // rekeyTree carries canvas entries.
+        reloaded.rekeyTree("auth|folder", "auth|renamed")
+        assertNull(reloaded.getCanvas("auth|folder/canvas1"))
+        assertEquals(2.25, ViewStateStore(json).getCanvas("auth|renamed/canvas1")!!.zoom, 1e-9)
+
+        // removeMatching and remove clear canvas entries.
+        reloaded.putCanvas("auth|folder2/c2", Waypoint("", 5.0, 6.0, 1.5))
+        reloaded.removeMatching { it.startsWith("auth|folder2/") }
+        assertNull(ViewStateStore(json).getCanvas("auth|folder2/c2"))
+
+        reloaded.remove("auth|renamed/canvas1")
+        assertNull(ViewStateStore(json).getCanvas("auth|renamed/canvas1"))
+        assertEquals(1.2, ViewStateStore(json).get("auth|note1")!!.zoom, 1e-9)
+
+        // clear wipes both notes and canvases.
+        reloaded.putCanvas("auth|c3", Waypoint("", 1.0, 1.0, 1.0))
+        reloaded.clear()
+        val empty = ViewStateStore(json)
+        assertNull(empty.get("auth|note1"))
+        assertNull(empty.getCanvas("auth|c3"))
     }
 }

@@ -63,6 +63,8 @@ data class Settings(
     val activeColor: Int = 0,
     /** The tool armed when the app was last paused, re-armed on the next launch. */
     val lastTool: Tool = Tool.DEFAULT,
+    /** The tool last armed on an infinite canvas, restored on the next launch. */
+    val canvasLastTool: Tool = Tool.PEN,
     val recentColors: List<Rgba> = emptyList(),
     /** The colour circles of each [SwatchRole] the user recoloured; the rest keep their defaults. */
     val swatches: Map<SwatchRole, List<Rgba>> = emptyMap(),
@@ -144,6 +146,7 @@ data class Settings(
             .put("canvas_minimap", canvasMinimap)
             .put("active_color", activeColor)
             .put("last_tool", lastTool.id)
+            .put("canvas_last_tool", canvasLastTool.id)
             .put("recent_colors", JSONArray().apply { recentColors.forEach { put(rgbaArr(it)) } })
             .apply {
                 if (swatches.isNotEmpty()) put("swatches", JSONObject().apply {
@@ -185,6 +188,11 @@ data class Settings(
 
             val unifiedColors = toolbarColors(o)
             val (viewLight, viewDark) = viewDefaults(o)
+            val parsedLastTool = Tool.fromId(o.optString("last_tool", ""))
+                ?.takeIf { it in Tool.wheelOrder } ?: Tool.DEFAULT
+            val parsedCanvasLastTool = Tool.fromId(o.optString("canvas_last_tool", ""))
+                ?.takeIf { it in Tool.canvasTools }
+                ?: if (o.has("last_tool")) parsedLastTool.takeIf { it in Tool.canvasTools } ?: Tool.PEN else Tool.PEN
 
             return Settings(
                 viewDefaultsLight = viewLight,
@@ -203,8 +211,8 @@ data class Settings(
                 activeColor = o.optInt("active_color", 0).coerceIn(0, InkPalette.MAX_SWATCHES - 1),
                 // Only tools the toolbar can arm come back; a transient one (e.g. TEXT_BOX) would
                 // leave the bar showing a tool the user never picked.
-                lastTool = Tool.fromId(o.optString("last_tool", ""))
-                    ?.takeIf { it in Tool.wheelOrder } ?: Tool.DEFAULT,
+                lastTool = parsedLastTool,
+                canvasLastTool = parsedCanvasLastTool,
                 recentColors = rgbaList(o.optJSONArray("recent_colors")).take(24),
                 swatches = swatches(o.optJSONObject("swatches")),
                 browseRoot = o.optString("browse_root", "").ifEmpty { null },

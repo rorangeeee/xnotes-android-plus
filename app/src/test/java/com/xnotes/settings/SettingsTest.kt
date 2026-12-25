@@ -814,4 +814,26 @@ class SettingsTest {
         assertEquals(com.xnotes.core.sync.GitIntervalMode.FOLLOW_VISION, clamped.gitIntervalMode)
         assertEquals(com.xnotes.core.sync.SyncSchedule.MAX_INTERVAL_VALUE, clamped.gitIntervalValue)
     }
+
+    @Test fun canvasLastToolDefaultsRoundTripsAndMigrates() {
+        assertEquals(Tool.PEN, Settings().canvasLastTool)
+        assertEquals(Tool.PEN, Settings.fromJson(JSONObject()).canvasLastTool)
+
+        val saved = Settings(lastTool = Tool.PEN, canvasLastTool = Tool.CALLIGRAPHY)
+        val back = Settings.fromJson(saved.toJson())
+        assertEquals(Tool.PEN, back.lastTool)
+        assertEquals(Tool.CALLIGRAPHY, back.canvasLastTool)
+
+        // Legacy settings without canvas_last_tool migrate last_tool when supported on canvas.
+        val legacySupported = Settings.fromJson(JSONObject().put("last_tool", Tool.CALLIGRAPHY.id))
+        assertEquals(Tool.CALLIGRAPHY, legacySupported.canvasLastTool)
+
+        // Note-only last_tool falls back to PEN on canvas.
+        val legacyNoteOnly = Settings.fromJson(JSONObject().put("last_tool", Tool.TEXT.id))
+        assertEquals(Tool.PEN, legacyNoteOnly.canvasLastTool)
+
+        // Unknown canvas_last_tool id falls back safely.
+        val unknown = Settings.fromJson(JSONObject().put("canvas_last_tool", "not_a_tool"))
+        assertEquals(Tool.PEN, unknown.canvasLastTool)
+    }
 }

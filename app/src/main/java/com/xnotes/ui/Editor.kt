@@ -881,6 +881,8 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     private var infiniteOrNull: InfiniteEditor? = null
 
+    private var canvasLastTool: Tool = settings.canvasLastTool
+
     /** The infinite canvas's orchestrator, built on first use. It hangs off this editor rather
      *  than standing beside it so it can never race the temp-directory purge in this constructor,
      *  which would delete an open note's live PDF and image files out from under it. */
@@ -905,7 +907,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 sibling?.infiniteOrNull?.showMinimap(visible)
             }
             it.pad.frontBuffering = !settings.prefs.disableFrontBuffering
-            it.pickColor(activeColorIndex)
+            it.pickColor(activeColorIndex, notify = false)
+            it.armTool(canvasLastTool, notify = false)
+            it.onToolArmed = { t -> onCanvasToolArmed(t) }
+            it.onColorPicked = { index -> onCanvasColorPicked(index) }
             // A style tuned on the canvas is the same style, so it persists through this editor.
             it.onToolStyleChanged = { settingsDirty = true }
             it.onSwatchColorChanged = { index, color -> adoptSwatchColor(index, color) }
@@ -961,17 +966,67 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         return true
     }
 
+    private fun onCanvasToolArmed(t: Tool) {
+        if (t !in Tool.canvasTools) return
+        canvasLastTool = t
+        if (pane == Pane.PRIMARY && settings.canvasLastTool != t) {
+            settings = settings.copy(canvasLastTool = t)
+            saveSettingsSoon()
+        }
+    }
+
+    private fun onCanvasColorPicked(index: Int) {
+        if (index !in toolbarColors.indices) return
+        activeColorIndex = index
+        controller.pickInk(toolbarColors[index])
+        if (pane == Pane.PRIMARY && settings.activeColor != index) {
+            settings = settings.copy(activeColor = index)
+            saveSettingsSoon()
+        }
+    }
+
+    /** Pull tuned styles, active ink and armed tool from the open canvas into this editor. */
+    private fun syncFromCanvas() {
+        val fromCanvas = infiniteOrNull ?: return
+        if (!canvasOpen) return
+        for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, fromCanvas.toolConfig(t))
+        controller.shapeConfig = fromCanvas.shapeConfig
+        shapeConfig = fromCanvas.shapeConfig
+        activeColorIndex = fromCanvas.activeColorIndex.coerceIn(0, toolbarColors.lastIndex)
+        controller.inkColor = toolbarColors[activeColorIndex]
+        fromCanvas.tool.takeIf { it in Tool.canvasTools }?.let { canvasLastTool = it }
+    }
+
+    private fun canvasViewKey(uri: String?): String? =
+        viewKey(uri) ?: uri?.takeIf { it.isNotEmpty() }?.let { "ext|$it" }
+
+    /** Remember the open canvas's camera (centre + zoom) so reopening lands in the same spot. */
+    private fun saveCanvasViewState() {
+        val canvas = infiniteOrNull ?: return
+        if (!canvas.hasAppliedInitialView || canvas.viewport.widthPx <= 0 || canvas.viewport.heightPx <= 0) return
+        val key = canvasViewKey(canvas.document.path) ?: return
+        viewStates.putCanvas(key, canvas.viewport.toWaypoint())
+    }
+
     private fun openCanvasDocument(
         doc: com.xnotes.core.infinite.InfiniteDocument,
         uri: String?,
         displayName: String?,
         fromSession: Boolean = false,
+        preserveDocView: Boolean = fromSession,
     ) {
         yieldPane()
         flushAutosave() // a paged note may be open underneath; do not leave its edits unwritten
         doc.path = uri
         doc.displayName = displayName
         val canvas = infinite
+        val remembered = canvasViewKey(uri)?.let { viewStates.getCanvas(it) }
+        if (!preserveDocView && remembered != null) {
+            doc.lastView = remembered
+        } else if (doc.lastView == null && remembered != null) {
+            doc.lastView = remembered
+        }
+        canvas.applyZoomRange(settings.prefs.canvasMinZoomPercent, settings.prefs.canvasMaxZoomPercent)
         canvas.replaceDocument(doc)
         canvas.applyPalette(palette)
         canvas.applyInputPrefs(
@@ -982,7 +1037,6 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             settings.prefs.detectShapes,
             settings.prefs.scrollMomentum,
         )
-        canvas.applyZoomRange(settings.prefs.canvasMinZoomPercent, settings.prefs.canvasMaxZoomPercent)
         canvas.onContentChanged = { scheduleCanvasAutosave() }
         // Only a canvas living under the granted folder autosaves; anything else is left alone,
         // matching how a note opened from outside the root behaves.
@@ -2993,6 +3047,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, settings.configFor(t))
         controller.inkColor = toolbarColors[activeColorIndex]
         selectTool(settings.lastTool)
+        canvasLastTool = settings.canvasLastTool
         pushToolsToCanvas()
         applyPagePrefsToState(settings.prefs)
     }
@@ -3248,19 +3303,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         canvas.recentColors = settings.recentColors
         canvas.toolbarColorCount = toolbarColorCount
         canvas.toolbarLayout = canvasToolbarLayout
-        canvas.pickColor(activeColorIndex)
+        canvas.pickColor(activeColorIndex, notify = false)
+        canvas.armTool(canvasLastTool, notify = false)
     }
 
     /** Snapshot live state into settings and save (call on pause/stop). */
     fun persist() {
         // A style tuned on the canvas is the same style, so whichever surface was last used wins.
-        val fromCanvas = infiniteOrNull
-        if (fromCanvas != null && canvasOpen) {
-            for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, fromCanvas.toolConfig(t))
-            controller.shapeConfig = fromCanvas.shapeConfig
-            shapeConfig = fromCanvas.shapeConfig
-            activeColorIndex = fromCanvas.activeColorIndex
-        }
+        syncFromCanvas()
         // Both panes of a split hold their own live tool state, so only the primary snapshots it
         // back into settings; otherwise the second pane's pens would overwrite the first pane's.
         if (pane == Pane.PRIMARY) {
@@ -3272,11 +3322,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
                 toolbarColorCount = toolbarColorCount,
                 activeColor = activeColorIndex,
                 lastTool = tool,
+                canvasLastTool = canvasLastTool,
                 sidebarVisible = sidebarVisible,
                 renderScale = renderScale,
             )
         }
-        if (noteOpen) saveViewState() // remember this folder note's view for next time
+        if (noteOpen) {
+            if (canvasOpen) saveCanvasViewState() else saveViewState() // remember this folder note's or canvas's view for next time
+        }
         settingsRepo.save(settings)
         // The note + session writes are heavy for a big note; run them off the main thread so pressing
         // Home never freezes the UI. The process survives to finish them; the debounced autosave during
@@ -7902,6 +7955,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // pickInk also recolours the active text box (editing or selected), so the 5 toolbar
         // swatches double as the text colour control.
         controller.pickInk(toolbarColors[index.coerceIn(0, toolbarColors.lastIndex)])
+        infiniteOrNull?.pickColor(index, notify = false)
         refreshTextBar()
     }
 
@@ -11061,6 +11115,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         val canvas = infinite
         canvas.commitText()
         AudioPlayback.closeFor(canvas)
+        syncFromCanvas()
+        saveCanvasViewState()
+        if (pane == Pane.PRIMARY) {
+            settings = settings.copy(activeColor = activeColorIndex, canvasLastTool = canvasLastTool)
+            saveSettingsSoon()
+        }
         flushCanvasAutosave()
         val doc = canvas.document
         val recorder = recorderFor(canvas)
@@ -11123,7 +11183,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     }
 
     private fun unparkCanvas(p: ParkedCanvas) {
-        openCanvasDocument(p.document, p.document.path, p.document.displayName)
+        openCanvasDocument(p.document, p.document.path, p.document.displayName, preserveDocView = true)
         infinite.restoreUndo(p.undo, p.zoomLocked)
     }
 
@@ -11288,6 +11348,12 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         // so leaving one is just popping the layer.
         if (canvasOpen) {
             infinite.commitText() // an open label goes down with what was typed
+            syncFromCanvas()
+            saveCanvasViewState()
+            if (pane == Pane.PRIMARY) {
+                settings = settings.copy(activeColor = activeColorIndex, canvasLastTool = canvasLastTool)
+                saveSettingsSoon()
+            }
             flushCanvasThen(showOverlay = true) {
                 canvasAutosaveUri = null
                 canvasOpen = false

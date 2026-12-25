@@ -296,7 +296,7 @@ private fun WaypointsPage(editor: InfiniteEditor, onJumped: () -> Unit, onBack: 
                 .weight(1f)
                 .height(40.dp)
                 .clip(shape)
-                .background(palette.bg.toComposeColor())
+                .background(panelColors().well)
                 .border(1.dp, palette.border.toComposeColor(), shape)
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterStart,

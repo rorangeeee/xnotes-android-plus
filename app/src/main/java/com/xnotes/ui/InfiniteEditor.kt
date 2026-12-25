@@ -3,6 +3,7 @@ package com.xnotes.ui
 import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -156,6 +157,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     /** The armed tool, mirrored into Compose so the toolbar can show which one it is. */
     var tool by mutableStateOf(Tool.PEN)
         private set
+
+    /** Bumped each time [replaceDocument] swaps the canvas document, so overlays can refresh. */
+    var documentRevision by mutableIntStateOf(0)
+        private set
+
+    /** Invoked when a tool is explicitly armed (not temporary long-press grabs). */
+    var onToolArmed: ((Tool) -> Unit)? = null
+
+    /** Invoked when a toolbar swatch is explicitly picked. */
+    var onColorPicked: ((Int) -> Unit)? = null
 
     /** The active ink colour, used by any tool without a colour override of its own. */
     var inkColor by mutableStateOf(InkPalette.DEFAULT)
@@ -430,7 +441,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     private var toolBeforeEraser: Tool? = null
     private var toolBeforeSelect: Tool? = null
 
-    fun armTool(next: Tool) {
+    fun armTool(next: Tool, notify: Boolean = true) {
         commitText()
         // Leaving the selection tools drops the selection, so its chrome cannot linger over ink.
         if (tool != next && (tool == Tool.SELECT || tool == Tool.LASSO)) interaction.clearSelection()
@@ -441,6 +452,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
             if (next == Tool.SELECT) toolBeforeSelect = tool
         }
         adoptTool(next)
+        if (notify) onToolArmed?.invoke(next)
     }
 
     /**
@@ -1045,12 +1057,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     }
 
     /** Arm swatch [index], the same way the paged toolbar picks its ink; an open label takes it too. */
-    fun pickColor(index: Int) {
+    fun pickColor(index: Int, notify: Boolean = true) {
         if (index !in toolbarColors.indices) return
         activeColorIndex = index
         inkColor = toolbarColors[index]
         restyleLabel { it.copy(rgba = toolbarColors[index]) }
-        onToolStyleChanged?.invoke()
+        if (notify) {
+            onColorPicked?.invoke(index)
+            onToolStyleChanged?.invoke()
+        }
     }
 
     /** The host turned light or dark: its other swatches, the same slot armed, so the ink becomes that slot's colour. */
@@ -2300,6 +2315,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         syncPaperDarkness(rebuildIfChanged = false)
         meshedDarkInk = inkDisplaysDark
         rebuildScene()
+        documentRevision++
         appliedInitialView = false
         applyInitialView()
         refresh()
@@ -2320,6 +2336,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     // --- view ---
 
     private var appliedInitialView = false
+
+    val hasAppliedInitialView: Boolean get() = appliedInitialView
 
     /**
      * Put the canvas where it was left, or on its content, or at the origin. Runs once the viewport
@@ -2356,6 +2374,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
     fun setToolbarCover(left: Double, top: Double, right: Double, bottom: Double) {
         val v = viewport
         if (v.insetLeft == left && v.insetTop == top && v.insetRight == right && v.insetBottom == bottom) return
+        if (!appliedInitialView || v.widthPx <= 0 || v.heightPx <= 0) {
+            v.insetLeft = left
+            v.insetTop = top
+            v.insetRight = right
+            v.insetBottom = bottom
+            return
+        }
         // What sat in the middle of the clear area stays in the middle as the area changes.
         val center = v.centerContent
         v.insetLeft = left
@@ -2437,7 +2462,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, SelectionMenuHost, LongP
         if (editingLabel != null) refreshField()
         // The connection marks are sized for the screen and only cover what is on it.
         if (interaction.marking) publishOverlay()
-        document.lastView = viewport.toWaypoint()
+        if (appliedInitialView && viewport.widthPx > 0 && viewport.heightPx > 0) {
+            document.lastView = viewport.toWaypoint()
+        }
         zoomPercent = Math.round(viewport.zoom * 100).toInt()
         // The menu is anchored in viewport pixels, so a pan or a zoom moves it.
         refreshSelectionMenu()

@@ -125,6 +125,10 @@ class GlRenderer : GLSurfaceView.Renderer {
     /** Invoked on the GL thread right after a context is (re)built, for host-side bookkeeping. */
     var onContextReady: ((Int) -> Unit)? = null
 
+    /** Invoked on the GL thread right after each drawn frame, for glass backdrop capture. */
+    @Volatile
+    var onFrameDrawn: (() -> Unit)? = null
+
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
         // The old context is already gone: its objects cannot and must not be deleted, only dropped.
         background = null
@@ -185,6 +189,7 @@ class GlRenderer : GLSurfaceView.Renderer {
         // After the draw and before the swap, which is the earliest point at which this frame's
         // pixels are certain to be the next thing the compositor latches for this layer.
         for (action in after) action()
+        onFrameDrawn?.invoke()
     }
 
     /** Record one drawn frame and republish the stats. */

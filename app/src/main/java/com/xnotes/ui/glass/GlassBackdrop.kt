@@ -9,13 +9,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntSize
 import android.view.View
+import kotlin.math.ceil
 
 /**
  * What glass in a pane sees through: the page view, recorded once into [layer] as it draws. The
@@ -57,4 +62,36 @@ fun Modifier.glassSource(backdrop: GlassBackdrop): Modifier = this
     .drawWithContent {
         backdrop.layer.record { this@drawWithContent.drawContent() }
         drawLayer(backdrop.layer)
+    }
+
+/**
+ * Records [image] over [fallbackColor] into [backdrop] without drawing onto the window itself.
+ * Used over an OpenGL [android.view.SurfaceView] so the live surface keeps showing through its
+ * window hole while Liquid Glass chrome above reads the captured frame from [backdrop].
+ */
+fun Modifier.glassBitmapSource(
+    backdrop: GlassBackdrop,
+    image: ImageBitmap?,
+    fallbackColor: () -> Color,
+): Modifier = this
+    .onGloballyPositioned {
+        backdrop.coords = it
+        backdrop.moved++
+    }
+    .drawWithContent {
+        // Read moved so Compose re-records backdrop.layer whenever a fresh snapshot arrives.
+        @Suppress("UNUSED_VARIABLE") val tick = backdrop.moved
+        if (size.width >= 1f && size.height >= 1f) {
+            val dst = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())
+            backdrop.layer.record(dst) {
+                drawRect(fallbackColor())
+                if (image != null) {
+                    drawImage(
+                        image = image,
+                        dstSize = dst,
+                        filterQuality = FilterQuality.Medium,
+                    )
+                }
+            }
+        }
     }

@@ -1,6 +1,8 @@
 package com.xnotes
 
+import com.xnotes.ui.glass.glassBitmapSource
 import com.xnotes.ui.glass.glassSource
+import com.xnotes.ui.glass.rememberCanvasGlassBackdrop
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -1771,7 +1773,7 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
                 splitBar,
                 bar = {
                     key(shown) {
-                        CompositionLocalProvider(com.xnotes.ui.glass.LocalGlassMenus provides sharedMenus.takeUnless { shown.canvasOpen }) {
+                        CompositionLocalProvider(com.xnotes.ui.glass.LocalGlassMenus provides sharedMenus) {
                             PaneBar(shown, actions, closable = true)
                         }
                     }
@@ -1790,21 +1792,18 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
 private fun PaneBar(editor: Editor, actions: PaneActions, closable: Boolean) {
     val onClose = if (closable) ({ actions.onClosePane(editor) }) else null
     if (editor.canvasOpen) {
-        // The canvas is drawn by OpenGL, which glass cannot see through, so its chrome stays solid.
-        CompositionLocalProvider(com.xnotes.ui.glass.LocalGlassLook provides com.xnotes.ui.glass.GlassLook()) {
-            com.xnotes.ui.InfiniteToolbar(
-                editor.infinite,
-                fullscreen = actions.fullscreen,
-                onToggleFullscreen = actions.onToggleFullscreen,
-                onOpenBackstage = actions.onOpenBackstage,
-                onInsertImage = { actions.onInsertCanvasImage(editor, null) },
-                onClosePane = onClose,
-                onInsertAudio = { actions.onInsertAudio(editor) },
-                onRecordAudio = { actions.onRecordAudio(editor) },
-                onTakePhoto = { actions.onTakePhoto(editor) },
-                tabs = editor.tabs,
-            )
-        }
+        com.xnotes.ui.InfiniteToolbar(
+            editor.infinite,
+            fullscreen = actions.fullscreen,
+            onToggleFullscreen = actions.onToggleFullscreen,
+            onOpenBackstage = actions.onOpenBackstage,
+            onInsertImage = { actions.onInsertCanvasImage(editor, null) },
+            onClosePane = onClose,
+            onInsertAudio = { actions.onInsertAudio(editor) },
+            onRecordAudio = { actions.onRecordAudio(editor) },
+            onTakePhoto = { actions.onTakePhoto(editor) },
+            tabs = editor.tabs,
+        )
     } else {
         Box(Modifier.endsPageSelection(editor)) {
             Toolbar(
@@ -1888,32 +1887,50 @@ private fun EditorPane(
             val bar: @Composable () -> Unit = { PaneBar(editor, actions, closable) }
             if (editor.canvasOpen) {
                 val canvas = editor.infinite
-                // The canvas is drawn by OpenGL, which glass cannot see through, so its chrome stays solid.
-                CompositionLocalProvider(com.xnotes.ui.glass.LocalGlassLook provides com.xnotes.ui.glass.GlassLook()) {
-                ToolbarAround(bar, onCover = canvas::setToolbarCover, onPlace = app::placeToolbar, seat = seat, hidden = barAway) { floatingBar ->
-                    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                        AndroidView(
-                            factory = { detached(canvas.surfaces) },
-                            modifier = Modifier.fillMaxSize(),
-                            update = { canvas.view.publish() },
-                        )
-                        canvas.editingField?.let { field ->
-                            com.xnotes.ui.TextEditorOverlay(canvas, field)
+                val glassShown = com.xnotes.ui.glass.LocalGlassLook.current.shown
+                val backdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
+                val paneWindow = androidx.compose.ui.platform.LocalView.current
+                val ownMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
+                val glassMenus = menus ?: ownMenus
+                val backdropImage = rememberCanvasGlassBackdrop(canvas, backdrop, enabled = glassShown)
+                CompositionLocalProvider(
+                    com.xnotes.ui.glass.LocalGlassBackdrop provides backdrop.takeIf { glassShown },
+                    com.xnotes.ui.glass.LocalGlassMenus provides glassMenus,
+                ) {
+                    ToolbarAround(bar, onCover = canvas::setToolbarCover, onPlace = app::placeToolbar, seat = seat, hidden = barAway) { floatingBar ->
+                        Box(Modifier.fillMaxSize()) {
+                            Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                                AndroidView(
+                                    factory = { detached(canvas.surfaces) },
+                                    modifier = Modifier.fillMaxSize(),
+                                    update = { canvas.view.publish() },
+                                )
+                                if (glassShown) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .glassBitmapSource(backdrop, backdropImage) { canvas.view.paperColor.toComposeColor() },
+                                    )
+                                }
+                                canvas.editingField?.let { field ->
+                                    com.xnotes.ui.TextEditorOverlay(canvas, field)
+                                }
+                                floatingBar()
+                                com.xnotes.ui.SelectionMenu(
+                                    canvas,
+                                    onSaveAudio = { actions.onSaveAudio(editor, it) },
+                                    onShareAudio = { actions.onShareAudio(editor, it) },
+                                    onShareImage = actions.onShareImage,
+                                )
+                                com.xnotes.ui.CropOverlay(canvas)
+                                com.xnotes.ui.TextStyleBar(canvas)
+                                com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) })
+                                ZoomPill(canvas)
+                                com.xnotes.ui.CanvasDebugOverlay(canvas)
+                            }
+                            if (menus == null) com.xnotes.ui.glass.GlassMenuLayer(glassMenus)
                         }
-                        floatingBar()
-                        com.xnotes.ui.SelectionMenu(
-                            canvas,
-                            onSaveAudio = { actions.onSaveAudio(editor, it) },
-                            onShareAudio = { actions.onShareAudio(editor, it) },
-                            onShareImage = actions.onShareImage,
-                        )
-                        com.xnotes.ui.CropOverlay(canvas)
-                        com.xnotes.ui.TextStyleBar(canvas)
-                        com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) })
-                        ZoomPill(canvas)
-                        com.xnotes.ui.CanvasDebugOverlay(canvas)
                     }
-                }
                 }
             } else {
                 // The format bar runs along the bottom of the resized column, so right over the soft keyboard.

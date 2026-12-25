@@ -49,5 +49,10 @@ enum class Tool(val id: String) {
 
         /** Quick-tool-wheel order (spec 06 §11 / 10 §7). */
         val wheelOrder = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, SELECT, LASSO, INSERT_SPACE, SCREENSHOT, TAPE, SHAPE, TEXT, MARKUP, PAN)
+
+        /** Tools the infinite canvas can arm (mirrors [ToolbarLayout.CANVAS_ITEMS]). */
+        val canvasTools: Set<Tool> = setOf(
+            PEN, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, PAN, SELECT, LASSO, TAPE, SHAPE,
+        )
     }
 }
