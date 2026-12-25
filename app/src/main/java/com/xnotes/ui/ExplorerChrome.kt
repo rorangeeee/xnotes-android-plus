@@ -386,10 +386,11 @@ private val DIRECTION_BUTTON = 36.dp
 internal fun ViewOptionsMenu(
     view: ExplorerView,
     layouts: List<ExplorerLayout>,
-    everyFolder: Boolean,
+    everyFolder: Boolean = false,
+    showFoldersOption: Boolean = true,
     onChange: (ExplorerView) -> Unit,
     onReset: () -> Unit,
-    onEveryFolder: (Boolean) -> Unit,
+    onEveryFolder: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val layout = view.layout
@@ -478,7 +479,7 @@ internal fun ViewOptionsMenu(
             }
         })
         // How the files are ordered.
-        MenuCard(buildList<MenuGroup> {
+        val orderItems = buildList<MenuGroup> {
             if (layout != ExplorerLayout.TIMELINE) {
                 add {
                     ViewPicker(
@@ -514,7 +515,7 @@ internal fun ViewOptionsMenu(
                     }
                 }
             }
-            if (layout != ExplorerLayout.TIMELINE) {
+            if (showFoldersOption && layout != ExplorerLayout.TIMELINE) {
                 add {
                     ViewPicker(stringResource(R.string.kind_folders), stringResource(view.folders.labelRes), listWidth = 160.dp) { close ->
                         FolderPlacement.entries.forEach { f ->
@@ -523,8 +524,11 @@ internal fun ViewOptionsMenu(
                     }
                 }
             }
-        })
-        MenuCard(listOf<MenuGroup> { MenuSwitch(stringResource(R.string.view_every_folder), everyFolder, onChange = onEveryFolder) })
+        }
+        if (orderItems.isNotEmpty()) MenuCard(orderItems)
+        if (onEveryFolder != null) {
+            MenuCard(listOf<MenuGroup> { MenuSwitch(stringResource(R.string.view_every_folder), everyFolder, onChange = onEveryFolder) })
+        }
     }
 }
 

@@ -836,4 +836,45 @@ class SettingsTest {
         val unknown = Settings.fromJson(JSONObject().put("canvas_last_tool", "not_a_tool"))
         assertEquals(Tool.PEN, unknown.canvasLastTool)
     }
+
+    @Test fun reviewViewDefaultsRoundTripsAndStaysIndependentFromExplorerView() {
+        assertEquals(ExplorerView(), Settings().reviewView)
+        assertEquals(ExplorerView(), Settings.fromJson(JSONObject()).reviewView)
+
+        val home = ExplorerView(
+            layout = ExplorerLayout.GALLERY,
+            tileSize = TileSize.XL,
+            thumb = ThumbShape.PAGE,
+            groupBy = GroupBy.KIND,
+            sortKey = ExplorerSortKey.NAME,
+            descending = false,
+            compactRows = true,
+            timelineByCreated = false,
+        )
+        val review = ExplorerView(
+            layout = ExplorerLayout.LIST,
+            tileSize = TileSize.S,
+            thumb = ThumbShape.TOP,
+            showKind = false,
+            showPages = false,
+            showTime = false,
+            showSize = true,
+            showColour = false,
+            groupBy = GroupBy.COLOUR,
+            sortKey = ExplorerSortKey.SIZE,
+            descending = true,
+            compactRows = true,
+            timelineByCreated = false,
+        )
+        val saved = Settings(explorerView = home, reviewView = review)
+        val back = Settings.fromJson(saved.toJson())
+        assertEquals(home, back.explorerView)
+        assertEquals(review, back.reviewView)
+
+        // Missing review_view in JSON must NOT inherit explorer_view.
+        val onlyHome = JSONObject().put("explorer_view", home.toJson())
+        val loaded = Settings.fromJson(onlyHome)
+        assertEquals(home, loaded.explorerView)
+        assertEquals(ExplorerView(), loaded.reviewView)
+    }
 }

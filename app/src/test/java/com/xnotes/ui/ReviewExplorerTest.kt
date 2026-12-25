@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import com.xnotes.core.model.Rgba
 import com.xnotes.platform.ActiveSyncState
 import com.xnotes.platform.NoteSyncConfig
 import com.xnotes.platform.ReviewNotebookInfo
@@ -44,20 +45,31 @@ class ReviewExplorerTest {
         override val noColour = "No colour"
     }
 
-    private fun info(
+    private fun item(
         title: String,
         updatedMs: Long = 0L,
+        createdMs: Long = 0L,
         mdFile: File? = null,
+        mdName: String = "$title.md",
         pages: Int = 1,
-    ) = ReviewNotebookInfo(
-        config = NoteSyncConfig(noteKey = title, docTitle = title, recognitionEnabled = true),
-        noteDir = File("/tmp/review/$title"),
-        markdownFile = mdFile,
-        markdownFileName = "$title.md",
-        pageCount = pages,
-        pendingPages = 0,
-        updatedMs = updatedMs,
-        activeState = ActiveSyncState.IDLE,
+        kind: EntryKind = EntryKind.NOTE,
+        color: Rgba? = null,
+        where: String? = null,
+    ) = ReviewItem(
+        info = ReviewNotebookInfo(
+            config = NoteSyncConfig(noteKey = title, docTitle = title, recognitionEnabled = true),
+            noteDir = File("/tmp/review/$title"),
+            markdownFile = mdFile,
+            markdownFileName = mdName,
+            pageCount = pages,
+            pendingPages = 0,
+            updatedMs = updatedMs,
+            activeState = ActiveSyncState.IDLE,
+        ),
+        kind = kind,
+        color = color,
+        createdMs = createdMs,
+        where = where,
     )
 
     @Test fun titleInitialHandlesCjkLatinBracketsDigitsAndEmoji() {
@@ -72,78 +84,123 @@ class ReviewExplorerTest {
         assertEquals("?", reviewTitleInitial("   "))
     }
 
-    @Test fun resolveLayoutMatchesHomeAndFallsBackForColumns() {
-        assertEquals(ExplorerLayout.GRID, resolveReviewLayout(ExplorerLayout.COLUMNS, compact = false))
-        assertEquals(ExplorerLayout.LIST, resolveReviewLayout(ExplorerLayout.COLUMNS, compact = true))
-        for (layout in listOf(ExplorerLayout.GRID, ExplorerLayout.GALLERY, ExplorerLayout.LIST, ExplorerLayout.TIMELINE)) {
-            assertEquals(layout, resolveReviewLayout(layout, compact = false))
-            assertEquals(layout, resolveReviewLayout(layout, compact = true))
+    @Test fun resolveLayoutSupportsAllFiveLayoutsAndFallbacks() {
+        assertEquals(ExplorerLayout.COLUMNS, resolveReviewLayout(ExplorerLayout.COLUMNS, compact = false, searching = false))
+        assertEquals(ExplorerLayout.LIST, resolveReviewLayout(ExplorerLayout.COLUMNS, compact = true, searching = false))
+        assertEquals(ExplorerLayout.GRID, resolveReviewLayout(ExplorerLayout.COLUMNS, compact = false, searching = true))
+        assertEquals(ExplorerLayout.GRID, resolveReviewLayout(ExplorerLayout.TIMELINE, compact = false, searching = true))
+        assertEquals(ExplorerLayout.GRID, resolveReviewLayout(ExplorerLayout.TIMELINE, compact = true, searching = true))
+        for (layout in listOf(ExplorerLayout.GRID, ExplorerLayout.GALLERY, ExplorerLayout.LIST)) {
+            assertEquals(layout, resolveReviewLayout(layout, compact = false, searching = false))
+            assertEquals(layout, resolveReviewLayout(layout, compact = true, searching = false))
+            assertEquals(layout, resolveReviewLayout(layout, compact = false, searching = true))
+            assertEquals(layout, resolveReviewLayout(layout, compact = true, searching = true))
         }
+        assertEquals(ExplorerLayout.TIMELINE, resolveReviewLayout(ExplorerLayout.TIMELINE, compact = false, searching = false))
+        assertEquals(ExplorerLayout.TIMELINE, resolveReviewLayout(ExplorerLayout.TIMELINE, compact = true, searching = false))
     }
 
-    @Test fun sortNotebooksSupportsNaturalNameModifiedAndSize() {
-        val dir = Files.createTempDirectory("xnotes-review-sort").toFile()
-        val small = File(dir, "small.md").apply { writeText("hi") }
-        val large = File(dir, "large.md").apply { writeText("hello world this is longer") }
+    @Test fun filterItemsMatchesTitleMarkdownNameAndKind() {
         val items = listOf(
-            info("Note 10", updatedMs = 200L, mdFile = small),
-            info("Note 2", updatedMs = 500L, mdFile = large),
-            info("Note 1", updatedMs = 100L, mdFile = null),
+            item("Linear Algebra", mdName = "la_notes.md", kind = EntryKind.NOTE),
+            item("Calculus PDF", mdName = "calc.md", kind = EntryKind.PDF),
+            item("Physics", mdName = "quantum_review.md", kind = EntryKind.NOTE),
+        )
+
+        assertEquals(listOf("Linear Algebra", "Calculus PDF", "Physics"), filterReviewItems(items, "", null).map { it.info.config.docTitle })
+        assertEquals(listOf("Calculus PDF"), filterReviewItems(items, "", EntryKind.PDF).map { it.info.config.docTitle })
+        assertEquals(listOf("Linear Algebra", "Physics"), filterReviewItems(items, "", EntryKind.NOTE).map { it.info.config.docTitle })
+        assertEquals(listOf("Linear Algebra"), filterReviewItems(items, "linear", null).map { it.info.config.docTitle })
+        assertEquals(listOf("Physics"), filterReviewItems(items, "QUANTUM", null).map { it.info.config.docTitle })
+        assertEquals(emptyList<String>(), filterReviewItems(items, "quantum", EntryKind.PDF).map { it.info.config.docTitle })
+    }
+
+    @Test fun sortItemsSupportsNaturalNameModifiedCreatedAndSize() {
+        val dir = Files.createTempDirectory("xnotes-review-sort").toFile()
+        val small = File(dir, "small.md").apply { writeText("hi"); setLastModified(200L) }
+        val large = File(dir, "large.md").apply { writeText("hello world this is longer"); setLastModified(500L) }
+        val items = listOf(
+            item("Note 10", updatedMs = 200L, createdMs = 900L, mdFile = small),
+            item("Note 2", updatedMs = 500L, createdMs = 100L, mdFile = large),
+            item("Note 1", updatedMs = 100L, createdMs = 500L, mdFile = null),
         )
 
         assertEquals(
             listOf("Note 1", "Note 2", "Note 10"),
-            sortReviewNotebooks(items, ExplorerSortKey.NAME, descending = false).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.NAME, descending = false).map { it.info.config.docTitle },
         )
         assertEquals(
             listOf("Note 10", "Note 2", "Note 1"),
-            sortReviewNotebooks(items, ExplorerSortKey.NAME, descending = true).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.NAME, descending = true).map { it.info.config.docTitle },
         )
         assertEquals(
             listOf("Note 2", "Note 10", "Note 1"),
-            sortReviewNotebooks(items, ExplorerSortKey.MODIFIED, descending = true).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.MODIFIED, descending = true).map { it.info.config.docTitle },
         )
         assertEquals(
             listOf("Note 1", "Note 10", "Note 2"),
-            sortReviewNotebooks(items, ExplorerSortKey.MODIFIED, descending = false).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.MODIFIED, descending = false).map { it.info.config.docTitle },
+        )
+        assertEquals(
+            listOf("Note 10", "Note 1", "Note 2"),
+            sortReviewItems(items, ExplorerSortKey.CREATED, descending = true).map { it.info.config.docTitle },
+        )
+        assertEquals(
+            listOf("Note 2", "Note 1", "Note 10"),
+            sortReviewItems(items, ExplorerSortKey.CREATED, descending = false).map { it.info.config.docTitle },
         )
         assertEquals(
             listOf("Note 2", "Note 10", "Note 1"),
-            sortReviewNotebooks(items, ExplorerSortKey.SIZE, descending = true).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.SIZE, descending = true).map { it.info.config.docTitle },
         )
         assertEquals(
             listOf("Note 1", "Note 10", "Note 2"),
-            sortReviewNotebooks(items, ExplorerSortKey.SIZE, descending = false).map { it.config.docTitle },
+            sortReviewItems(items, ExplorerSortKey.SIZE, descending = false).map { it.info.config.docTitle },
         )
     }
 
-    @Test fun groupNotebooksHandlesDateBucketsUndatedAndNonDateModes() {
+    @Test fun groupItemsSupportsNoneDateKindAndColour() {
         val zone = ZoneOffset.UTC
         val today = LocalDate.of(2026, 12, 25)
         val now = today.atTime(12, 0).toInstant(zone).toEpochMilli()
         val yest = today.minusDays(1).atTime(12, 0).toInstant(zone).toEpochMilli()
+        val red = Rgba(220, 40, 40, 255)
+        val blue = Rgba(40, 80, 220, 255)
 
         val items = listOf(
-            info("Today Note", updatedMs = now),
-            info("Yesterday Note", updatedMs = yest),
-            info("Idle Note", updatedMs = 0L),
+            item("Today Note", updatedMs = now, createdMs = yest, kind = EntryKind.NOTE, color = red),
+            item("Yesterday PDF", updatedMs = yest, createdMs = now, kind = EntryKind.PDF, color = blue),
+            item("Idle Note", updatedMs = 0L, createdMs = 0L, kind = EntryKind.NOTE, color = null),
         )
 
-        val desc = groupReviewNotebooks(fakeWords, items, GroupBy.DATE, ExplorerSortKey.MODIFIED, true, now, zone, "Idle")
-        assertEquals(listOf("Today", "Yesterday", "Idle"), desc.map { it.label })
+        val flat = groupReviewItems(fakeWords, items, GroupBy.NONE, ExplorerSortKey.MODIFIED, true, { null }, now, zone, "Idle")
+        assertEquals(1, flat.size)
+        assertEquals("", flat.first().label)
+        assertEquals(3, flat.first().items.size)
 
-        val asc = groupReviewNotebooks(fakeWords, items, GroupBy.DATE, ExplorerSortKey.MODIFIED, false, now, zone, "Idle")
-        assertEquals(listOf("Yesterday", "Today", "Idle"), asc.map { it.label })
+        val descMod = groupReviewItems(fakeWords, items, GroupBy.DATE, ExplorerSortKey.MODIFIED, true, { null }, now, zone, "Idle")
+        assertEquals(listOf("Today", "Yesterday", "Idle"), descMod.map { it.label })
+        assertEquals(listOf("Today Note"), descMod[0].items.map { it.info.config.docTitle })
 
-        val allUndated = groupReviewNotebooks(fakeWords, listOf(info("A"), info("B")), GroupBy.DATE, ExplorerSortKey.MODIFIED, true, now, zone, "Idle")
+        val ascMod = groupReviewItems(fakeWords, items, GroupBy.DATE, ExplorerSortKey.MODIFIED, false, { null }, now, zone, "Idle")
+        assertEquals(listOf("Yesterday", "Today", "Idle"), ascMod.map { it.label })
+
+        val descCreated = groupReviewItems(fakeWords, items, GroupBy.DATE, ExplorerSortKey.CREATED, true, { null }, now, zone, "Idle")
+        assertEquals(listOf("Today", "Yesterday", "Idle"), descCreated.map { it.label })
+        assertEquals(listOf("Yesterday PDF"), descCreated[0].items.map { it.info.config.docTitle })
+
+        val allUndated = groupReviewItems(fakeWords, listOf(item("A"), item("B")), GroupBy.DATE, ExplorerSortKey.MODIFIED, true, { null }, now, zone, "Idle")
         assertEquals(1, allUndated.size)
         assertEquals("", allUndated.first().label)
 
-        for (mode in listOf(GroupBy.NONE, GroupBy.KIND, GroupBy.COLOUR)) {
-            val flat = groupReviewNotebooks(fakeWords, items, mode, ExplorerSortKey.MODIFIED, true, now, zone, "Idle")
-            assertEquals(1, flat.size)
-            assertEquals("", flat.first().label)
-            assertEquals(3, flat.first().items.size)
-        }
+        val byKind = groupReviewItems(fakeWords, items, GroupBy.KIND, ExplorerSortKey.MODIFIED, true, { null }, now, zone, "Idle")
+        assertEquals(listOf("NOTE", "PDF"), byKind.map { it.label })
+        assertEquals(listOf("Today Note", "Idle Note"), byKind[0].items.map { it.info.config.docTitle })
+        assertEquals(listOf("Yesterday PDF"), byKind[1].items.map { it.info.config.docTitle })
+
+        val colorNames = mapOf(blue to "Math")
+        val byColor = groupReviewItems(fakeWords, items, GroupBy.COLOUR, ExplorerSortKey.MODIFIED, true, { colorNames[it] }, now, zone, "Idle")
+        assertEquals(listOf("Math", "RED", "No colour"), byColor.map { it.label })
+        assertEquals(listOf(blue, red, null), byColor.map { it.color })
     }
 }

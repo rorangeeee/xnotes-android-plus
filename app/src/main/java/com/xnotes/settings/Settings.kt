@@ -81,6 +81,8 @@ data class Settings(
     val explorerView: ExplorerView = ExplorerView(),
     /** Views set in one folder only, keyed by the folder's document key; used when views are per folder. */
     val folderViews: Map<String, ExplorerView> = emptyMap(),
+    /** Independent view settings for the Review ("复习") page; separate from Home's [explorerView]. */
+    val reviewView: ExplorerView = ExplorerView(),
     /** Notes and canvases opened on this device, newest first. */
     val recentDocs: List<RecentDoc> = emptyList(),
     /** The explorer folder last shown, so Home can open there again. */
@@ -160,6 +162,7 @@ data class Settings(
             .put("pinned_folders", JSONArray().apply { pinnedFolders.forEach { put(JSONObject().put("uri", it.uri).put("name", it.name)) } })
             .put("explorer_view", explorerView.toJson())
             .put("folder_views", JSONObject().apply { folderViews.forEach { (k, v) -> put(k, v.toJson()) } })
+            .put("review_view", reviewView.toJson())
             .put("recent_docs", JSONArray().apply { recentDocs.forEach { put(JSONObject().put("uri", it.uri).put("name", it.name).put("opened", it.opened)) } })
             .apply { lastFolder?.let { put("last_folder", it) } }
             .put("render_scale", renderScale)
@@ -225,6 +228,7 @@ data class Settings(
                     descending = o.optBoolean("explorer_sort_descending", true),
                 ),
                 folderViews = o.optJSONObject("folder_views")?.let { v -> v.keys().asSequence().associateWith { ExplorerView.fromJson(v.optJSONObject(it)) } }.orEmpty(),
+                reviewView = o.optJSONObject("review_view")?.let { ExplorerView.fromJson(it) } ?: ExplorerView(),
                 recentDocs = recentDocs(o.optJSONArray("recent_docs")),
                 lastFolder = o.optString("last_folder", "").ifEmpty { null },
                 renderScale = o.optDouble("render_scale", 1.0),

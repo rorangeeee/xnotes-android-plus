@@ -167,7 +167,7 @@ private fun StripPage(img: ImageBitmap?, index: Int) {
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
+internal fun DetailRow(label: String, value: String) {
     val palette = LocalPalette.current
     Row {
         Text(label, color = palette.textDim.toComposeColor(), fontSize = 13.5.sp, modifier = Modifier.width(76.dp))
@@ -176,7 +176,7 @@ private fun DetailRow(label: String, value: String) {
 }
 
 @Composable
-private fun PreviewButton(icon: ImageVector, label: String, filled: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun PreviewButton(icon: ImageVector, label: String, filled: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
     val fg = when {

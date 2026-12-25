@@ -671,6 +671,9 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     /** Views set in a single folder, by folder key; consulted only while views are per folder. */
     var folderViews by mutableStateOf(settings.folderViews)
         private set
+    /** Independent view settings for the Review ("复习") pane. */
+    var reviewView by mutableStateOf(settings.reviewView)
+        private set
     /** A picked PDF awaiting a name before it's imported into the explorer; drives the inline name field. */
     var pendingImport by mutableStateOf<PendingImport?>(null)
         private set
@@ -5155,6 +5158,14 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
             explorerView = view ?: ExplorerView()
             settings = settings.copy(explorerView = explorerView)
         }
+        saveSettingsSoon()
+    }
+
+    /** Changes the Review pane's view independently of Home; a null [view] resets it to defaults. */
+    fun applyReviewView(view: ExplorerView?) {
+        reviewView = view ?: ExplorerView()
+        sibling?.reviewView = reviewView
+        settings = settings.copy(reviewView = reviewView)
         saveSettingsSoon()
     }
 
@@ -10099,6 +10110,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         for (editor in listOfNotNull(this, sibling)) {
             editor.applySettings()
             editor.explorerView = next.explorerView
+            editor.reviewView = next.reviewView
             editor.markdownInput = next.prefs.markdownInput
             editor.slashCommands = next.prefs.slashCommands
             editor.infiniteOrNull?.let { c ->

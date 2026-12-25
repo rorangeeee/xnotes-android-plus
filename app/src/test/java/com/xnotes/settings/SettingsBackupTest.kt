@@ -65,4 +65,16 @@ class SettingsBackupTest {
         assertTrue(next.prefs.fingerDraws)
         assertNull(next.newNoteFlow)
     }
+
+    @Test fun aBackupCarriesAndMergesReviewView() {
+        val theirs = Settings(
+            explorerView = ExplorerView(layout = ExplorerLayout.GALLERY),
+            reviewView = ExplorerView(layout = ExplorerLayout.TIMELINE, tileSize = TileSize.L, sortKey = ExplorerSortKey.NAME, descending = false),
+        )
+        val portable = SettingsBackup.portable(theirs.toJson())
+        assertTrue(portable.has("review_view"))
+        val merged = Settings.fromJson(SettingsBackup.merged(mine.toJson(), portable))
+        assertEquals(theirs.explorerView, merged.explorerView)
+        assertEquals(theirs.reviewView, merged.reviewView)
+    }
 }

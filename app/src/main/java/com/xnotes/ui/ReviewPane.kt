@@ -236,7 +236,7 @@ private fun ReviewListView(
     val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            Modifier.fillMaxWidth().padding(bottom = if (notebooks.isEmpty()) 12.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (compact) {

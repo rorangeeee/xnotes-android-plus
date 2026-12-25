@@ -888,7 +888,7 @@ private fun RailDivider() {
 
 /** One row of the explorer's "Sort by" menu: a check and direction arrow mark the active field. */
 @Composable
-private fun SortOption(
+internal fun SortOption(
     label: String,
     key: ExplorerSortKey,
     activeKey: ExplorerSortKey,
